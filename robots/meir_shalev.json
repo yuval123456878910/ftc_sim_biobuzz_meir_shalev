@@ -196,7 +196,7 @@
       ],
       "yaw": 180.0,
       "pitch": 55.0,
-      "max_speed": 580.0,
+      "max_speed": 793.8,
       "motor": "shooter",
       "feeder": "windmill",
       "hood": "",
