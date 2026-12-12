@@ -83,7 +83,9 @@ default, so your code reverses the left motors), `"right"`, or `"none"`. Match w
 `setDirection(REVERSE)` calls expect.
 
 **Limelight 3A:** add a camera (Webcam) device with the Limelight's name; `hardwareMap.get(Limelight3A.class, name)`
-then returns a simulated Limelight. Its AprilTag (fiducial) results use the camera's position, field of view
+then returns a simulated Limelight. If the name is missing, or the device has another type (for example a distance sensor),
+`get` throws "Unable to find a hardware device..." and the OpMode stops with that error; `tryGet` returns `null`.
+Unlike a real robot, the sim lets the same camera device be read as either a `Limelight3A` or a `WebcamName`. Its AprilTag (fiducial) results use the camera's position, field of view
 and range: `getLatestResult()`, `getFiducialResults()`, `getTx()` / `getTy()`, `getTargetXDegrees()`,
 `getTargetPoseCameraSpace()`, `getBotpose()`. Color and neural pipelines return no targets.
 
@@ -249,6 +251,10 @@ The examples in `opmodes/` (Python, plus Java versions in `opmodes/java/`) show 
 ## Field coordinates
 
 The units are inches, with the origin at the field center. +x points toward the blue alliance, +y away from the audience, and z is up.
+
+The field shows the manual's tile names (Figure 9-5) outside the walls: columns **A-F** from the red wall to the
+blue wall, rows **1-6** from the audience wall to the back wall. Tile A1 is the red corner at the audience
+(x -72..-48, y -72..-48).
 Heading 0 faces +x, and positive heading is counter-clockwise. The default starts are red (-63, 10, 0°) and blue (63, -10, 180°).
 
 ## How the game is simulated (and what's approximate)

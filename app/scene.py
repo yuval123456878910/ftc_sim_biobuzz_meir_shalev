@@ -1,7 +1,7 @@
 """3D view of the BIOBUZZ field (Ursina). Field coords (x, y, z) map to Ursina Vec3(x, z, y)."""
 import math
 
-from ursina import Entity, Vec3, color, destroy
+from ursina import Entity, Text, Vec3, color, destroy
 from ursina.models.procedural.cylinder import Cylinder
 from ursina.shaders import lit_with_shadows_shader, unlit_shader
 
@@ -57,6 +57,20 @@ class FieldView:
         self.sync_balls(force=True)
 
     # ------------------------------------------------------------------ static field
+    def _build_tile_labels(self):
+        """Manual tile names (Figure 9-5): columns A-F from the red wall, rows 1-6 from the audience wall.
+        Letters lie on the floor outside the audience and back walls, numbers outside the side walls."""
+        out = G.FIELD_HALF + 8.0
+        col = color.rgb(0.95, 0.95, 0.75)
+        for i in range(6):
+            c = -60 + 24 * i
+            for y in (-out, out):                      # A..F along the audience wall and the back wall
+                Text(parent=self.root, text="ABCDEF"[i], position=V(c, y, 0.15), rotation=(90, 0, 0),
+                     origin=(0, 0), scale=340, color=col)
+            for x in (-out, out):                      # 1..6 along the red and blue walls
+                Text(parent=self.root, text=str(i + 1), position=V(x, c, 0.15), rotation=(90, 0, 0),
+                     origin=(0, 0), scale=340, color=col)
+
     def _build_static(self):
         r = self.root
         # floor around the field
@@ -77,6 +91,7 @@ class FieldView:
             box(r, (px, py, G.WALL_HEIGHT / 2), (sx, sy, G.WALL_HEIGHT), panel, shader=unlit_shader)
             box(r, (px, py, G.WALL_HEIGHT), (sx * 1.6 if sx < 2 else sx, sy * 1.6 if sy < 2 else sy, 1.2), rail)
             box(r, (px, py, 0.6), (sx * 1.6 if sx < 2 else sx, sy * 1.6 if sy < 2 else sy, 1.2), rail)
+        self._build_tile_labels()
         # alliance areas
         for al, (x0, x1, y0, y1) in G.ALLIANCE_AREA.items():
             c = color.rgba(0.9, 0.1, 0.1, 0.35) if al == "red" else color.rgba(0.1, 0.25, 0.95, 0.35)
