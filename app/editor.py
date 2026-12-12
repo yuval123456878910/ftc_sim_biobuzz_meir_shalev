@@ -23,6 +23,7 @@ NUM_PARAMS = {  # key: (caption, step, fmt)
     "pitch_max": ("Hood max pitch", 5, "{:.0f}"), "max_rpm": ("Max RPM", 10, "{:.0f}"),
     "ticks_per_rev": ("Ticks / rev", 1, "{:.1f}"), "feed_interval": ("Feed interval (s)", 0.05, "{:.2f}"),
     "assist_reach": ("Side wheel reach (in)", 0.5, "{:.1f}"),
+    "shot_slowdown": ("Flywheel drop/shot", 0.05, "{:.2f}"),
 }
 STR_PARAMS = {"motor": "Motor name", "feeder": "Feeder servo", "hood": "Hood servo"}
 TYPE_HELP = {
@@ -39,6 +40,29 @@ TYPE_HELP = {
 }
 
 
+# motor types: (name, free speed rpm, encoder ticks per output rev)
+MOTOR_PRESETS = [
+    ("goBILDA 6000 rpm (1:1)", 6000, 28), ("goBILDA 1620 rpm (3.7:1)", 1620, 103.8),
+    ("goBILDA 1150 rpm (5.2:1)", 1150, 145.1), ("goBILDA 435 rpm (13.7:1)", 435, 384.5),
+    ("goBILDA 312 rpm (19.2:1)", 312, 537.7), ("goBILDA 223 rpm (26.9:1)", 223, 751.8),
+    ("goBILDA 117 rpm (50.9:1)", 117, 1425.1), ("goBILDA 84 rpm (71.2:1)", 84, 1993.6),
+    ("goBILDA 60 rpm (99.5:1)", 60, 2786.2), ("goBILDA 43 rpm (139:1)", 43, 3895.9),
+    ("REV HD Hex, no gearbox", 6000, 28), ("REV HD Hex 20:1", 300, 560), ("REV HD Hex 40:1", 150, 1120),
+    ("REV Core Hex", 125, 288), ("REV UltraPlanetary 3:1", 2000, 84), ("REV UltraPlanetary 4:1", 1500, 112),
+    ("REV UltraPlanetary 5:1", 1200, 140), ("REV UltraPlanetary 12:1", 500, 336),
+]
+
+
+DRIVE_EFFICIENCY = 0.9     # a loaded drivetrain reaches ~90 % of the motor's free speed
+
+
+def _preset_name(rpm, tpr):
+    for lbl, r, t in MOTOR_PRESETS:
+        if abs(r - rpm) / r < 0.03 and abs(t - tpr) / t < 0.03:
+            return lbl
+    return f"custom: {rpm:.0f} rpm, {tpr:g} ticks"
+
+
 class Editor:
     def __init__(self, app):
         self.app = app
@@ -46,6 +70,9 @@ class Editor:
         self.selected = None
         self.place_mode = True
         self.names_view = False        # right panel shows the hardware-name list instead of the components
+        self.tab = "robot"             # left panel tab: robot | motors | servos | components
+        self.sel_motor = None
+        self.sel_servo = None
         self.rows = []
 
     @property
@@ -94,93 +121,14 @@ class Editor:
         # ---------------- left: robot
         panel(g, X0, 0.455, 0.42, 0.945)
         x, y = X0 + 0.015, 0.445
-        label(g, "ROBOT", x, y, 1.0, color.rgb(1, 0.85, 0.3))
-        y -= 0.04
-        label(g, "Name", x, y - 0.006, 0.7)
-        text_input(g, cfg.get("name", ""), x + 0.1, y, 0.28, lambda v: cfg.__setitem__("name", v), "Robot name")
-        y -= 0.045
-        size = cfg["size"]
-        drive = cfg["drive"]
         self.rows = []
-
-        def num(caption, d, key, step, fmt="{:.1f}", lo=None, hi=None, rebuild=True):
-            nonlocal y
-            def setter(v, d=d, key=key):
-                d[key] = v
-                self._apply(rebuild)
-            self.rows.append(NumberRow(g, caption, x, y, lambda d=d, key=key: d[key], setter, step, fmt, 0.39, lo, hi))
-            y -= 0.034
-
-        num("Length (in)", size, "length", 0.5, lo=6, hi=40)
-        num("Width (in)", size, "width", 0.5, lo=6, hi=40)
-        num("Height (in)", size, "height", 0.5, lo=2, hi=40)
-        label(g, "Drive", x, y - 0.006, 0.7)
-        Cycle(g, x + 0.17, y, 0.11, ["mecanum", "tank"], drive["type"],
-              lambda v: (drive.__setitem__("type", v), self._apply()))
-        y -= 0.036
-        num("Max speed (in/s)", drive, "max_speed", 5, "{:.0f}", lo=5, hi=200)
-        num("Track width (in)", drive, "track_width", 0.5, lo=4, hi=30)
-        num("Wheel base (in)", drive, "wheel_base", 0.5, lo=4, hi=30)
-        label(g, "Alliance", x, y - 0.006, 0.7)
-        Cycle(g, x + 0.17, y, 0.11, ["red", "blue"], cfg.get("alliance", "red"), self._set_alliance)
-        y -= 0.036
-        label(g, "Drive motor names", x, y - 0.006, 0.7, color.rgb(0.7, 0.7, 0.7))
-        y -= 0.03
-        for i, key in enumerate(("front_left", "front_right", "back_left", "back_right")):
-            xx = x + (i % 2) * 0.195
-            def setm(v, key=key):
-                old = drive["motors"].get(key, "")
-                if old and old != v.strip():
-                    self.rename_hw(old, v)
-                else:
-                    drive["motors"][key] = v.strip()
-                    self.robot.apply_config(self.cfg)
-            text_input(g, drive["motors"].get(key, ""), xx, y, 0.18, setm, f"{key} motor name")
-            if i % 2 == 1:
-                y -= 0.036
-        y -= 0.01
-        # model
-        label(g, "3D MODEL", x, y, 0.85, color.rgb(1, 0.85, 0.3))
-        y -= 0.034
-        m = cfg["model"]
-        fname = os.path.basename(m.get("file", "")) or "(none - default robot)"
-        label(g, fname[:40], x, y, 0.65, color.rgb(0.7, 0.9, 1))
-        y -= 0.03
-        button(g, "Load model...", x, y, 0.13, on_click=self.load_model, col=BTN_ON)
-        button(g, "Remove", x + 0.135, y, 0.08, on_click=self.remove_model)
-        button(g, "Hitbox: " + ("on" if m.get("show_hitbox") else "off"), x + 0.22, y, 0.1,
-               on_click=lambda: (m.__setitem__("show_hitbox", not m.get("show_hitbox")), self._apply(), self.build()))
-        y -= 0.036
-        label(g, "Units", x, y - 0.006, 0.7)
-        Cycle(g, x + 0.17, y, 0.11, ["auto", "in", "mm", "cm", "m"], m.get("units", "auto"),
-              lambda v: (m.__setitem__("units", v), self._apply()))
-        y -= 0.036
-        num("Model scale", m, "scale", 0.05, "{:.2f}", lo=0.01)
-        label(g, "Rotate model", x, y - 0.006, 0.7)
-        for i, ax in enumerate("XYZ"):
-            button(g, f"{ax} +90", x + 0.17 + i * 0.075, y, 0.07, on_click=lambda i=i: self.rotate_model(i))
-        y -= 0.036
-        off = m.setdefault("offset", [0.0, 0.0, 0.0])
-        for i, nm in enumerate(("Model shift fwd", "Model shift left", "Model lift")):
-            num(nm, off, i, 0.25, "{:.2f}")
-        info = self.app.robot_views[0].model_info if m.get("file") else None
-        err = self.app.robot_views[0].model_error
-        if err:
-            label(g, err[:60], x, y, 0.6, color.rgb(1, 0.4, 0.4))
-            y -= 0.03
-        elif info:
-            label(g, f"{info['triangles']} triangles, read as {info['units']}, size "
-                     f"{info['size_in'][0]} x {info['size_in'][1]} x {info['size_in'][2]} in", x, y, 0.6,
-                  color.rgb(0.7, 0.7, 0.7))
-            y -= 0.03
-        y -= 0.005
-        label(g, "START POSE", x, y, 0.85, color.rgb(1, 0.85, 0.3))
-        y -= 0.034
-        sp = cfg.get("start_pose")
-        label(g, f"({sp['x']:.1f}, {sp['y']:.1f}, {sp['heading']:.0f} deg)" if sp else "alliance default", x, y - 0.004, 0.65)
-        y -= 0.03
-        button(g, "Use current robot pose", x, y, 0.2, on_click=self.set_start_here)
-        button(g, "Default", x + 0.205, y, 0.09, on_click=self.clear_start)
+        tabs = (("robot", "Robot"), ("motors", "Motors"), ("servos", "Servos"), ("components", "Components"))
+        for i, (key, txt) in enumerate(tabs):
+            button(g, txt, x + i * 0.0985, y, 0.095, 0.03, on_click=lambda key=key: self.set_tab(key),
+                   col=BTN_ON if self.tab == key else BTN, text_size=0.66)
+        y -= 0.045
+        {"robot": self._build_robot_tab, "motors": self._build_motors_tab, "servos": self._build_servos_tab,
+         "components": self._build_components_tab}[self.tab](g, x, y)
 
         # ---------------- right: components
         XR = a / 2 - 0.44
@@ -258,6 +206,331 @@ class Editor:
         button(g, "Open...", XR + 0.215, y, 0.09, on_click=self.open_config)
         button(g, "Done", XR + 0.31, y, 0.09, on_click=lambda: self.app.set_mode("sandbox"), col=BTN_ON)
         label(g, f"File: {os.path.basename(self.app.config_path)}", XR + 0.015, y + 0.03, 0.6, color.rgb(0.7, 0.7, 0.7))
+
+    def set_tab(self, key):
+        self.tab = key
+        self.build()
+
+    def _build_robot_tab(self, g, x, y):
+        cfg = self.cfg
+        label(g, "ROBOT", x, y, 1.0, color.rgb(1, 0.85, 0.3))
+        y -= 0.04
+        label(g, "Name", x, y - 0.006, 0.7)
+        text_input(g, cfg.get("name", ""), x + 0.1, y, 0.28, lambda v: cfg.__setitem__("name", v), "Robot name")
+        y -= 0.045
+        size = cfg["size"]
+        drive = cfg["drive"]
+
+        def num(caption, d, key, step, fmt="{:.1f}", lo=None, hi=None, rebuild=True):
+            nonlocal y
+            def setter(v, d=d, key=key):
+                d[key] = v
+                self._apply(rebuild)
+            self.rows.append(NumberRow(g, caption, x, y, lambda d=d, key=key: d[key], setter, step, fmt, 0.39, lo, hi))
+            y -= 0.034
+
+        num("Length (in)", size, "length", 0.5, lo=6, hi=40)
+        num("Width (in)", size, "width", 0.5, lo=6, hi=40)
+        num("Height (in)", size, "height", 0.5, lo=2, hi=40)
+        label(g, "Drive", x, y - 0.006, 0.7)
+        Cycle(g, x + 0.17, y, 0.11, ["mecanum", "tank"], drive["type"],
+              lambda v: (drive.__setitem__("type", v), self._apply()))
+        y -= 0.036
+        num("Max speed (in/s)", drive, "max_speed", 5, "{:.0f}", lo=5, hi=200)
+        num("Track width (in)", drive, "track_width", 0.5, lo=4, hi=30)
+        num("Wheel base (in)", drive, "wheel_base", 0.5, lo=4, hi=30)
+        label(g, "Alliance", x, y - 0.006, 0.7)
+        Cycle(g, x + 0.17, y, 0.11, ["red", "blue"], cfg.get("alliance", "red"), self._set_alliance)
+        y -= 0.036
+        # model
+        label(g, "3D MODEL", x, y, 0.85, color.rgb(1, 0.85, 0.3))
+        y -= 0.034
+        m = cfg["model"]
+        fname = os.path.basename(m.get("file", "")) or "(none - default robot)"
+        label(g, fname[:40], x, y, 0.65, color.rgb(0.7, 0.9, 1))
+        y -= 0.03
+        button(g, "Load model...", x, y, 0.13, on_click=self.load_model, col=BTN_ON)
+        button(g, "Remove", x + 0.135, y, 0.08, on_click=self.remove_model)
+        button(g, "Hitbox: " + ("on" if m.get("show_hitbox") else "off"), x + 0.22, y, 0.1,
+               on_click=lambda: (m.__setitem__("show_hitbox", not m.get("show_hitbox")), self._apply(), self.build()))
+        y -= 0.036
+        label(g, "Units", x, y - 0.006, 0.7)
+        Cycle(g, x + 0.17, y, 0.11, ["auto", "in", "mm", "cm", "m"], m.get("units", "auto"),
+              lambda v: (m.__setitem__("units", v), self._apply()))
+        y -= 0.036
+        num("Model scale", m, "scale", 0.05, "{:.2f}", lo=0.01)
+        label(g, "Rotate model", x, y - 0.006, 0.7)
+        for i, ax in enumerate("XYZ"):
+            button(g, f"{ax} +90", x + 0.17 + i * 0.075, y, 0.07, on_click=lambda i=i: self.rotate_model(i))
+        y -= 0.036
+        off = m.setdefault("offset", [0.0, 0.0, 0.0])
+        for i, nm in enumerate(("Model shift fwd", "Model shift left", "Model lift")):
+            num(nm, off, i, 0.25, "{:.2f}")
+        info = self.app.robot_views[0].model_info if m.get("file") else None
+        err = self.app.robot_views[0].model_error
+        if err:
+            label(g, err[:60], x, y, 0.6, color.rgb(1, 0.4, 0.4))
+            y -= 0.03
+        elif info:
+            label(g, f"{info['triangles']} triangles, read as {info['units']}, size "
+                     f"{info['size_in'][0]} x {info['size_in'][1]} x {info['size_in'][2]} in", x, y, 0.6,
+                  color.rgb(0.7, 0.7, 0.7))
+            y -= 0.03
+        y -= 0.005
+        label(g, "START POSE", x, y, 0.85, color.rgb(1, 0.85, 0.3))
+        y -= 0.034
+        sp = cfg.get("start_pose")
+        label(g, f"({sp['x']:.1f}, {sp['y']:.1f}, {sp['heading']:.0f} deg)" if sp else "alliance default", x, y - 0.004, 0.65)
+        y -= 0.03
+        button(g, "Use current robot pose", x, y, 0.2, on_click=self.set_start_here)
+        button(g, "Default", x + 0.205, y, 0.09, on_click=self.clear_start)
+
+    # ---------------- Motors tab
+    def _motor_list(self):
+        """[(name, role, is_drive, drive_key)] for every motor the robot has, drive motors first."""
+        roles = dict(hardware_names(self.cfg))
+        out, seen = [], set()
+        for key in ("front_left", "front_right", "back_left", "back_right"):
+            n = self.cfg["drive"]["motors"].get(key, "")
+            if n and n not in seen:
+                out.append((n, ", ".join(roles.get(n, ["drive motor"])), True, key))
+                seen.add(n)
+        for n, what in hardware_names(self.cfg):
+            if n in self.robot.motors and n not in seen:
+                out.append((n, ", ".join(what), False, None))
+                seen.add(n)
+        return out
+
+    def _mset(self, name):
+        return self.cfg.setdefault("motor_settings", {}).setdefault(name, {})
+
+    def _motor_spec(self, name):
+        """(max_rpm, ticks_per_rev) of a non-drive motor as the simulator uses it."""
+        m = self.robot.motors.get(name)
+        if m is None:
+            return 312.0, 537.7
+        return round(m.max_tps * 60.0 / max(1e-6, m.ticks_per_rev), 1), round(m.ticks_per_rev, 1)
+
+    def _set_motor_spec(self, name, rpm=None, tpr=None):
+        cur_rpm, cur_tpr = self._motor_spec(name)
+        rpm = cur_rpm if rpm is None else rpm
+        tpr = cur_tpr if tpr is None else tpr
+        ms = self._mset(name)
+        ms["max_rpm"], ms["ticks_per_rev"] = float(rpm), float(tpr)
+        for c in self.cfg["components"]:                 # keep a motor component's own fields in step
+            if c["type"] == "motor" and c["name"] == name:
+                c["max_rpm"], c["ticks_per_rev"] = float(rpm), float(tpr)
+        self._apply(False)
+
+    def _drive_rpm(self):
+        d = self.cfg["drive"]
+        return d["max_speed"] * 60.0 / (math.pi * float(d.get("wheel_diameter", 4.09)) * DRIVE_EFFICIENCY)
+
+    def _set_drive_rpm(self, rpm):
+        d = self.cfg["drive"]
+        d["max_speed"] = round(rpm * math.pi * float(d.get("wheel_diameter", 4.09)) / 60.0 * DRIVE_EFFICIENCY, 1)
+        self._apply(False)
+
+    def pick_motor_type(self, name, drive):
+        names = [f"{lbl}   ({rpm:g} rpm, {tpr:g} ticks/rev)" for lbl, rpm, tpr in MOTOR_PRESETS]
+        i = dialogs.pick_one("Motor type", f"What motor is {'the drive' if drive else name}?", names)
+        if i is None:
+            return
+        _, rpm, tpr = MOTOR_PRESETS[i]
+        if drive:
+            self.cfg["drive"]["ticks_per_rev"] = tpr
+            self._set_drive_rpm(rpm)
+        else:
+            self._set_motor_spec(name, rpm, tpr)
+        self.build()
+
+    def _build_motors_tab(self, g, x, y):
+        cfg, d = self.cfg, self.cfg["drive"]
+        label(g, "MOTORS", x, y, 1.0, color.rgb(1, 0.85, 0.3))
+        y -= 0.038
+        motors = self._motor_list()
+        names = [m[0] for m in motors]
+        if self.sel_motor not in names:
+            self.sel_motor = names[0] if names else None
+        for i, (n, role, drv, _) in enumerate(motors):
+            button(g, n[:20], x + (i % 2) * 0.197, y, 0.19, 0.028, on_click=lambda n=n: self._sel_motor(n),
+                   col=BTN_ON if n == self.sel_motor else BTN, text_size=0.62)
+            if i % 2 == 1:
+                y -= 0.031
+        if len(motors) % 2 == 1:
+            y -= 0.031
+        y -= 0.012
+        if self.sel_motor is None:
+            label(g, "This robot has no motors.", x, y, 0.65)
+            return
+        name, role, drv, dkey = next(m for m in motors if m[0] == self.sel_motor)
+        ms = self._mset(name)
+        label(g, f"{name}", x, y, 0.85, color.rgb(0.7, 0.9, 1))
+        button(g, "Rename", x + 0.31, y + 0.004, 0.08, 0.026, on_click=lambda: self.ask_rename(name), text_size=0.6)
+        y -= 0.03
+        label(g, role[:52], x, y, 0.6, color.rgb(0.75, 0.75, 0.75))
+        y -= 0.035
+
+        def row(caption, get, set_, step, fmt, lo=None, hi=None):
+            nonlocal y
+            self.rows.append(NumberRow(g, caption, x, y, get, set_, step, fmt, 0.39, lo, hi))
+            y -= 0.034
+
+        label(g, "SPEED", x, y, 0.72, color.rgb(1, 0.85, 0.3))
+        y -= 0.03
+        if drv:
+            label(g, "All drive motors share these:", x, y, 0.6, color.rgb(0.75, 0.75, 0.75))
+            y -= 0.03
+            button(g, "Motor type...", x, y, 0.14, 0.028, on_click=lambda: self.pick_motor_type(name, True),
+                   col=BTN_ON, text_size=0.62)
+            label(g, _preset_name(self._drive_rpm(), d.get("ticks_per_rev", 537.7)), x + 0.15, y - 0.006, 0.6)
+            y -= 0.036
+            row("Top speed (RPM)", self._drive_rpm, lambda v: self._set_drive_rpm(v), 10, "{:.0f}", 10, 6000)
+            label(g, f"= robot top speed {d['max_speed']:.0f} in/s (90 % of free speed, {d.get('wheel_diameter', 4.09):g} in wheels)",
+                  x + 0.02, y, 0.55, color.rgb(0.75, 0.75, 0.75))
+            y -= 0.028
+            row("Encoder ticks/rev", lambda: d.get("ticks_per_rev", 537.7),
+                lambda v: (d.__setitem__("ticks_per_rev", v), self._apply(False)), 1, "{:.1f}", 1)
+        else:
+            button(g, "Motor type...", x, y, 0.14, 0.028, on_click=lambda: self.pick_motor_type(name, False),
+                   col=BTN_ON, text_size=0.62)
+            label(g, _preset_name(*self._motor_spec(name)), x + 0.15, y - 0.006, 0.6)
+            y -= 0.036
+            row("Top speed (RPM)", lambda: self._motor_spec(name)[0],
+                lambda v: self._set_motor_spec(name, rpm=v), 10, "{:.0f}", 1, 10000)
+            row("Encoder ticks/rev", lambda: self._motor_spec(name)[1],
+                lambda v: self._set_motor_spec(name, tpr=v), 1, "{:.1f}", 1)
+            row("Spin-up time (s)", lambda: ms.get("spin_up", 0.25),
+                lambda v: (ms.__setitem__("spin_up", v), self._apply(False)), 0.05, "{:.2f}", 0.02, 5)
+        y -= 0.008
+        label(g, "ROTATION", x, y, 0.72, color.rgb(1, 0.85, 0.3))
+        y -= 0.03
+        label(g, "Mounted", x, y - 0.006, 0.7)
+        Cycle(g, x + 0.17, y, 0.21, ["normal", "reversed"], "reversed" if ms.get("reversed") else "normal",
+              lambda v: (ms.__setitem__("reversed", v == "reversed"), self._apply(False), self.build()))
+        y -= 0.036
+        if drv:
+            label(g, "Mirrored side", x, y - 0.006, 0.7)
+            Cycle(g, x + 0.17, y, 0.21, ["left", "right", "none"],
+                  self.robot.mirrored_side, lambda v: (d.__setitem__("mirrored_side", v),
+                                                       d.__setitem__("left_side_mirrored", v == "left"),
+                                                       self._apply(False), self.build()))
+            y -= 0.034
+            mirrored = self.robot.mirrored_side != "none" and dkey.endswith(self.robot.mirrored_side)
+            fwd = (not mirrored) != bool(ms.get("reversed"))
+            label(g, f"+power rolls this wheel {'FORWARD' if fwd else 'BACKWARD'}"
+                     + ("" if fwd else ":\nyour code must setDirection(REVERSE) on it"), x, y, 0.6,
+                  color.rgb(0.6, 1, 0.6) if fwd else color.rgb(1, 0.8, 0.4))
+            y -= 0.03 if fwd else 0.05
+        else:
+            label(g, "Reversed = +power turns it the other way\n(motor mounted or wired backwards).", x, y, 0.6,
+                  color.rgb(0.75, 0.75, 0.75))
+            y -= 0.05
+        label(g, "POWER", x, y, 0.72, color.rgb(1, 0.85, 0.3))
+        y -= 0.03
+        row("Max power (%)", lambda: ms.get("power", 100),
+            lambda v: (ms.__setitem__("power", v), self._apply(False)), 5, "{:.0f}", 0, 100)
+        label(g, "Below 100 % = a weak / worn motor: slower top speed.", x, y, 0.58, color.rgb(0.75, 0.75, 0.75))
+        if drv:
+            y -= 0.025
+            label(g, "Lower one wheel to see your robot drift.", x, y, 0.58, color.rgb(0.75, 0.75, 0.75))
+            y -= 0.04
+            label(g, "Wheel names", x, y, 0.65, color.rgb(0.75, 0.75, 0.75))
+            y -= 0.028
+            for i, key in enumerate(("front_left", "front_right", "back_left", "back_right")):
+                def setm(v, key=key):
+                    old = d["motors"].get(key, "")
+                    if old and old != v.strip():
+                        self.rename_hw(old, v)
+                    else:
+                        d["motors"][key] = v.strip()
+                        self._apply(False)
+                        self.build()
+                text_input(g, d["motors"].get(key, ""), x + (i % 2) * 0.197, y, 0.19, setm, f"{key} motor name")
+                if i % 2 == 1:
+                    y -= 0.034
+
+    def _sel_motor(self, n):
+        self.sel_motor = n
+        self.build()
+
+    # ---------------- Servos tab
+    def _servo_list(self):
+        roles = dict(hardware_names(self.cfg))
+        return [(n, ", ".join(roles.get(n, [])), self.robot.servos[n].continuous)
+                for n, _ in hardware_names(self.cfg) if n in self.robot.servos]
+
+    def _build_servos_tab(self, g, x, y):
+        label(g, "SERVOS", x, y, 1.0, color.rgb(1, 0.85, 0.3))
+        y -= 0.038
+        servos = self._servo_list()
+        names = [s_[0] for s_ in servos]
+        if self.sel_servo not in names:
+            self.sel_servo = names[0] if names else None
+        for i, (n, role, cont) in enumerate(servos):
+            button(g, n[:20], x + (i % 2) * 0.197, y, 0.19, 0.028, on_click=lambda n=n: self._sel_servo(n),
+                   col=BTN_ON if n == self.sel_servo else BTN, text_size=0.62)
+            if i % 2 == 1:
+                y -= 0.031
+        if len(servos) % 2 == 1:
+            y -= 0.031
+        y -= 0.012
+        if self.sel_servo is None:
+            label(g, "This robot has no servos. Add one in Robot Editor >\nHardware names, or with +servo.", x, y, 0.65)
+            return
+        name, role, cont = next(s_ for s_ in servos if s_[0] == self.sel_servo)
+        ss = self.cfg.setdefault("servo_settings", {}).setdefault(name, {})
+        label(g, name, x, y, 0.85, color.rgb(0.7, 0.9, 1))
+        button(g, "Rename", x + 0.31, y + 0.004, 0.08, 0.026, on_click=lambda: self.ask_rename(name), text_size=0.6)
+        y -= 0.03
+        label(g, (("CR servo (continuous)" if cont else "Servo (position)") + (", " + role if role else ""))[:52],
+              x, y, 0.6, color.rgb(0.75, 0.75, 0.75))
+        y -= 0.04
+
+        def row(caption, get, set_, step, fmt, lo=None, hi=None):
+            nonlocal y
+            self.rows.append(NumberRow(g, caption, x, y, get, set_, step, fmt, 0.39, lo, hi))
+            y -= 0.034
+
+        label(g, "Mounted", x, y - 0.006, 0.7)
+        Cycle(g, x + 0.17, y, 0.21, ["normal", "reversed"], "reversed" if ss.get("reversed") else "normal",
+              lambda v: (ss.__setitem__("reversed", v == "reversed"), self._apply(False)))
+        y -= 0.036
+        if cont:
+            row("Max power (%)", lambda: ss.get("power", 100),
+                lambda v: (ss.__setitem__("power", v), self._apply(False)), 5, "{:.0f}", 0, 100)
+            label(g, "Reversed = +power spins it the other way.\nA CR servo feeding a launcher feeds faster\n"
+                     "at more power.", x, y, 0.6, color.rgb(0.75, 0.75, 0.75))
+        else:
+            row("Full travel time (s)", lambda: ss.get("travel_time", 0.286),
+                lambda v: (ss.__setitem__("travel_time", v), self._apply(False)), 0.05, "{:.2f}", 0.05, 5)
+            label(g, "Time to move from 0 to 1 (e.g. goBILDA speed servo\n~0.3 s, torque servo ~0.6 s).\n"
+                     "Reversed = setPosition(0) and (1) swap ends.", x, y, 0.6, color.rgb(0.75, 0.75, 0.75))
+
+    def _sel_servo(self, n):
+        self.sel_servo = n
+        self.build()
+
+    # ---------------- Components tab
+    def _build_components_tab(self, g, x, y):
+        label(g, "COMPONENTS", x, y, 1.0, color.rgb(1, 0.85, 0.3))
+        y -= 0.034
+        label(g, "Click one to edit it on the right (position, angle,\nsettings), then click the robot to move it.",
+              x, y, 0.6, color.rgb(0.7, 0.9, 1))
+        y -= 0.058
+        comps = self.cfg["components"]
+        row_h = 0.031 if len(comps) <= 20 else 0.025
+        for c in comps:
+            if y < -0.44:
+                label(g, f"... {len(comps)} components in all - see the list on the right", x, y, 0.6)
+                break
+            px, py, pz = c["pos"]
+            sel = c is self.selected
+            button(g, c["name"][:20], x, y, 0.16, row_h - 0.004, on_click=lambda c=c: self.select(c),
+                   col=BTN_ON if sel else BTN, text_size=0.6)
+            label(g, f"{c['type']:<9s}", x + 0.165, y - 0.005, 0.58, color.rgb(0.85, 0.85, 0.6))
+            label(g, f"({px:+.1f}, {py:+.1f}, {pz:.1f})", x + 0.245, y - 0.005, 0.56, color.rgb(0.75, 0.75, 0.75))
+            y -= row_h
 
     def _build_names(self, g, x, y):
         """HARDWARE CONFIG: every device name the OpModes use, each with a Rename button."""

@@ -2,6 +2,7 @@
 import copy
 import math
 import os
+import time as time_mod
 import traceback
 
 from ursina import (AmbientLight, DirectionalLight, Entity, Text, Vec3, camera, color, held_keys,
@@ -11,6 +12,7 @@ from sim import geometry as G
 from sim.hardware import Gamepad
 from sim.code_import import _java_files as _java_names, import_folder, link_name, linked_source, resync_linked
 from sim.match import Match
+from sim.report import Recorder
 from sim.java_bridge import load_java_opmodes, make_runner
 from sim.opmode import load_opmodes
 from sim.physics import to_local
@@ -53,6 +55,9 @@ class SimApp:
         AmbientLight(color=color.rgba(0.55, 0.55, 0.6, 1))
 
         self.world = World()
+        self.recorder = Recorder()             # run report: shots, misses, intakes, bumps, errors
+        self.world.recorder = self.recorder
+        self._rec_state = None
         cfg = load_config(config_path)
         self.robot = Robot(cfg, cfg.get("alliance", "red"))
         self.world.add_robot(self.robot)
@@ -69,6 +74,8 @@ class SimApp:
         self.mode = "sandbox"
         self.paused = False
         self.speed = 1.0
+        self.sim_rate, self.sim_cpu = 1.0, 0.0
+        self._rate_real = self._rate_sim = self._rate_cpu = 0.0
         self.acc = 0.0
         self.show_sensors = False
         self.drag = None
@@ -116,6 +123,8 @@ class SimApp:
         x += 0.14
         self.keys_cycle = Cycle(t, x, y, 0.12, ["GP1", "GP2", "Both"], self.keys_target, self.set_keys_target,
                                 prefix="Keys: ")
+        x += 0.125
+        button(t, "Report", x, y, 0.08, on_click=self.save_report, col=BTN_ON)
 
         # ---------------- left panel: opmodes + telemetry
         self.left = Group()
@@ -355,6 +364,7 @@ class SimApp:
         return None
 
     def _on_error(self, runner, tb):
+        self.recorder.error(self.world, f"{runner.name} crashed:\n{tb}")
         last = tb.strip().splitlines()
         if getattr(runner.cls, "_java", False):
             # Java: exception first, then the frames from the team's own code
@@ -370,6 +380,10 @@ class SimApp:
             self.status(f"No {kind} OpMode selected")
             return None
         self.error_text = ""
+        if not self.match.running:
+            self.new_report()                 # each sandbox run gets its own report; a match keeps one
+        self.recorder.opmode_started(self.world, cls._opmode_name, kind, getattr(cls, "_opmode_file", ""))
+        self._rec_state = "init"
         limit = G.AUTO_TIME if (kind == "auto" and self.mode == "sandbox") else None
         self.runner = make_runner(self.world, self.robot, cls, self.gamepad1, self.gamepad2,
                                    on_error=self._on_error, time_limit=limit)
@@ -395,6 +409,7 @@ class SimApp:
         self.stop_opmode()
         self.paused = False
         self.match.start()             # resets the field and robots
+        self.new_report()
         for r in self.world.robots:
             r.reset_hardware()
         self.field_view.sync_balls(force=True)
@@ -420,6 +435,8 @@ class SimApp:
                 self.runner.start()
         elif phase in ("settle", "idle"):
             self.stop_opmode()
+        elif phase == "done":
+            self.save_report(auto=True)
 
     def toggle_hp(self):
         self.match.auto_human_player = not self.match.auto_human_player
@@ -432,6 +449,7 @@ class SimApp:
             self.match.abort()
         self.world.reset_field()
         self.field_view.sync_balls(force=True)
+        self.new_report()
         self.status("Field reset")
 
     def reset_robot(self):
@@ -670,9 +688,13 @@ class SimApp:
         self.update_drag()
         if self.mode != "editor" and not self.paused:
             self.read_gamepad()
-            self.acc += min(time.dt, 0.1) * self.speed
+            # catch up on slow frames (down to ~4 FPS) so the simulated clock keeps real time;
+            # only longer hiccups (loading a file, a dialog) are skipped
+            frame_dt = min(time.dt, 0.25)
+            self.acc += frame_dt * self.speed
             steps = 0
-            max_steps = int(8 * self.speed) + 2
+            max_steps = int(0.25 / DT * self.speed) + 2
+            t_wall = time_mod.perf_counter()
             while self.acc >= DT and steps < max_steps:
                 self.acc -= DT
                 steps += 1
@@ -682,6 +704,14 @@ class SimApp:
                 self.match.step(DT)
             if steps == max_steps:
                 self.acc = 0.0
+            # how fast the simulation really runs (simulated s per real s), for the "slow" warning
+            self._rate_real += time.dt
+            self._rate_sim += steps * DT / max(self.speed, 1e-6)
+            self._rate_cpu += time_mod.perf_counter() - t_wall
+            if self._rate_real >= 1.0:
+                self.sim_rate = self._rate_sim / self._rate_real
+                self.sim_cpu = self._rate_cpu / self._rate_real
+                self._rate_real = self._rate_sim = self._rate_cpu = 0.0
         # visuals
         self.field_view.sync()
         for v in self.robot_views:
@@ -694,12 +724,74 @@ class SimApp:
             self.hud_timer = 0.1
             self.update_hud()
 
+    # ================================================================== reports
+    def new_report(self):
+        """Start a fresh run report."""
+        self.recorder.clear()
+        self._rec_state = None
+
+    def _report_info(self):
+        r = self.robot
+        code = ""
+        files = {run.get("file") for run in self.recorder.runs if run.get("file")}
+        for name in sorted(os.listdir(self.opmode_dir)) if os.path.isdir(self.opmode_dir) else []:
+            sub = os.path.join(self.opmode_dir, name)
+            src = linked_source(sub) if os.path.isdir(sub) else None   # an uploaded, linked code folder
+            if src and any(f in files for _, _, fs in os.walk(sub) for f in fs):
+                code = src
+        info = dict(mode=self.mode, robot_name=r.cfg.get("name"), robot_file=os.path.basename(self.config_path),
+                    alliance=r.alliance, code_folder=code or os.path.basename(self.opmode_dir),
+                    robot_config={k: r.cfg.get(k) for k in ("size", "drive", "components", "motor_settings",
+                                                           "servo_settings")})
+        if self.match.phase != "idle":
+            try:
+                sc = self.match.score()
+                info["match_phase"] = self.match.phase
+                info["score"] = {al: {"total": v.get("total"), "items": v.get("items")} for al, v in sc.items()}
+            except Exception:
+                pass
+        return info
+
+    def save_report(self, auto=False):
+        """Write reports/report_<time>.md (+ .json) and copy the Markdown to the clipboard."""
+        from . import dialogs
+        rec = self.recorder
+        if self.runner:
+            rec.snapshot_telemetry(self.world, self.runner.telemetry.lines)
+        rec.set_info(**self._report_info())
+        folder = os.path.join(os.path.dirname(self.opmode_dir), "reports")
+        try:
+            md, js = rec.write(folder, self.world)
+        except OSError as ex:
+            self.status(f"Could not write the report: {ex}", error=True)
+            return None
+        copied = False
+        try:
+            with open(md, encoding="utf-8") as f:
+                copied = dialogs.copy_text(f.read())
+        except Exception:
+            copied = False
+        n = len(rec.shots)
+        self.status(("Match over - " if auto else "") + f"Report saved: reports/{os.path.basename(md)} "
+                    f"({n} shot{'s' if n != 1 else ''})" + (" and copied - paste it into an AI chat with your code."
+                                                           if copied else "."), seconds=12)
+        return md
+
     def update_hud(self):
         ttl = getattr(self, "_status_ttl", 0)
         if ttl > 0:
             self._status_ttl = ttl - 0.1
             if self._status_ttl <= 0:
                 self.status_label.text = ""
+        if self.runner:                        # report: telemetry + OpMode state changes
+            self.recorder.snapshot_telemetry(self.world, self.runner.telemetry.lines)
+            st = self.runner.state
+            if st != self._rec_state:
+                if st == "running":
+                    self.recorder.opmode_running(self.world)
+                elif st in ("stopped", "finished"):
+                    self.recorder.opmode_ended(self.world, st)
+                self._rec_state = st
         if self.mode == "editor":
             return
         # timer
@@ -719,6 +811,8 @@ class SimApp:
                     txt += "  END"
         else:
             txt = "SANDBOX" + ("  (paused)" if self.paused else "")
+        if not self.paused and self.sim_rate < 0.9:
+            txt += f"  SLOW {self.sim_rate:.1f}x"     # the computer can't keep up with real time
         self.timer_text.text = txt
         s = m.score()
         self.score_red.text = f"RED {s['red']['total']}"

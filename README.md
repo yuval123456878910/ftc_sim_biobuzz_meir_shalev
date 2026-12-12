@@ -76,7 +76,7 @@ python main.py robots\meir_shalev.json
 |---|---|
 | **Sandbox** | Free play. INIT / START / STOP any autonomous or TeleOp whenever you like. Drag the robot or any ball with the left mouse button (mouse wheel while dragging = rotate the robot). An autonomous stops itself after 30 s, like the Driver Station timer. |
 | **Match** | One full match: AUTO 0:30, an 8 s transition, then TELEOP 2:00 (the last 60 s is the endgame). Pick your AUTO and TELEOP and press **START MATCH**. The field and robots reset, your auto runs, then your TeleOp is initialized and started for you. The score is live, and FINAL appears when the match ends. The human player enters NECTAR into your LOADING ZONE automatically each time your HIVE tips (switch to manual with the HP button, then press **N**). |
-| **Robot Editor** | Robot size, drive type and speed, motor names, alliance, start pose. **Load model...** imports your robot CAD (STL, OBJ, GLB/GLTF, PLY, 3MF). Then add sensors and mechanisms and **left-click on the robot** to place the selected one there. Fine-tune with the +/- buttons (hold Shift for bigger steps), the arrow keys / PageUp / PageDown, and `[` `]` to turn it. **Hardware names...** lists every name your code can pass to `hardwareMap.get(...)`. **Rename** changes a name everywhere in the robot config (drive motors, devices, and the mechanisms that use them). It then offers to replace the old name in your OpMode files under `opmodes/`. **Add a device** (Motor, Servo, CR servo, Distance, Color, Touch, IMU, Webcam, Pinpoint) asks for its name, like adding it in the Driver Station config; then go Back and left-click the robot to place it. **Add missing devices from my code** scans your OpModes for `hardwareMap.get(...)` names the robot doesn't have and lets you tick which ones to add (the type comes from the class in the call, e.g. `DcMotorEx` is a motor). Save writes the robot JSON. |
+| **Robot Editor** | Four tabs on the left: **Robot** (size, drive type and speed, alliance, 3D model, start pose), **Motors**, **Servos** and **Components** (see *Motors, servos and components* below). **Load model...** imports your robot CAD (STL, OBJ, GLB/GLTF, PLY, 3MF). Then add sensors and mechanisms and **left-click on the robot** to place the selected one there. Fine-tune with the +/- buttons (hold Shift for bigger steps), the arrow keys / PageUp / PageDown, and `[` `]` to turn it. **Hardware names...** lists every name your code can pass to `hardwareMap.get(...)`. **Rename** changes a name everywhere in the robot config (drive motors, devices, and the mechanisms that use them). It then offers to replace the old name in your OpMode files under `opmodes/`. **Add a device** (Motor, Servo, CR servo, Distance, Color, Touch, IMU, Webcam, Pinpoint) asks for its name, like adding it in the Driver Station config; then go Back and left-click the robot to place it. **Add missing devices from my code** scans your OpModes for `hardwareMap.get(...)` names the robot doesn't have and lets you tick which ones to add (the type comes from the class in the call, e.g. `DcMotorEx` is a motor). Save writes the robot JSON. |
 
 **Drive direction:** `drive.mirrored_side` says which side's motors are mounted mirrored: `"left"` (the
 default, so your code reverses the left motors), `"right"`, or `"none"`. Match what your code's
@@ -89,6 +89,47 @@ and range: `getLatestResult()`, `getFiducialResults()`, `getTx()` / `getTy()`, `
 
 **Java files that don't compile** in the simulator (Android-only code, libraries it doesn't have, or files
 that use them) are skipped, and the rest of your OpModes still load. The left panel lists what was skipped.
+
+## Motors, servos and components (Robot Editor tabs)
+
+* **Motors:** click a motor to set it up.
+  * **Motor type...** picks a goBILDA Yellow Jacket or REV motor (e.g. "goBILDA 312 rpm (19.2:1)"), which sets
+    **Top speed (RPM)** and **Encoder ticks/rev**. You can also type the numbers in yourself.
+  * The four drive motors share one type. Their RPM sets the robot's top speed: 90 % of the wheel's free
+    speed, a typical loaded drivetrain.
+  * **Spin-up time** is how long a mechanism motor (like a flywheel) takes to reach its speed.
+  * **Mounted: normal / reversed** is the motor's physical direction (mounted or wired backwards), separate
+    from `setDirection` in your code. For drive motors, **Mirrored side** (left / right / none) says which side
+    is mounted mirrored. The tab shows whether +power rolls each wheel forward or backward, so you know which
+    motors your code must reverse.
+  * **Max power (%)** models a weak or worn motor. Lower one drive wheel and the robot drifts, like a real
+    robot with a bad motor. `setVelocity` still reaches its target if the motor is fast enough.
+* **Servos:** **Mounted normal / reversed** swaps the ends of `setPosition(0)` and `setPosition(1)`. For
+  continuous servos it flips the spin. **Full travel time** is how fast a positional servo moves (about
+  0.3 s for a speed servo). **Max power** applies to CR servos.
+* **Components:** a list of every sensor and mechanism with its type and position. Click one to edit it in the
+  right panel, then click on the robot to move it there.
+* The settings are saved in the robot JSON under `motor_settings` and `servo_settings` (by hardware name).
+
+## Run reports (for fixing your code with an AI)
+
+The simulator records every run: each shot, intake, bump into the field, crash and telemetry line.
+Click **Report** in the top bar to save it. At the end of a match it is saved automatically.
+
+* It is saved as `reports/report_<date>_<time>.md` (readable text) plus a `.json` file with the raw data.
+  The `.md` text is also **copied to the clipboard**, so you can paste it straight into an AI chat (ChatGPT,
+  Claude, ...) together with your OpMode code and ask *"what should I change?"*.
+* **Every shot** is checked against the opening of your alliance's raised HIVE cell:
+  * whether it scored;
+  * if not, how far it missed (e.g. *"missed by 1.8 ft: 0.4 ft SHORT, 1.9 ft too LOW"*);
+  * whether the robot aimed left or right of the target, and by how many degrees;
+  * whether the ball was too slow or too fast for its launch angle (worked out with gravity and air drag), with the flywheel speed (ticks/s)
+    that would have hit and the launch angles that would hit at the speed used.
+* A **"What went wrong"** list at the top sums it up, e.g. *"Launch speed too low on 3 shots: flywheel ran
+  ~818 ticks/s, needed ~1217"*, or *"The robot pushed against the field wall for over 1 s"*.
+* The report also covers balls picked up, bumps into walls, flowers and HIVE legs, HIVE tips, OpMode errors
+  (with the Java stack trace), the latest telemetry, the robot's path every 0.5 s and the robot config.
+* A new recording starts when you INIT an OpMode, start a match or reset the field.
 
 ## Controls
 
@@ -178,7 +219,9 @@ Available devices (names come from your robot config):
 
 **Mechanisms** are added in the editor:
 * **Intake:** while its motor power is > 0 it picks up balls in front of it, up to its capacity. Near a FLOWER base it pulls POLLEN out of the bottom. Negative power spits a ball out. Optional `assist_servos` (continuous servos with side wheels, like the StarterBot's corner wheels) make it `assist_reach` inches wider while they spin.
-* **Launcher:** a flywheel motor plus a feeder. With a normal servo feeder, moving it past 0.5 fires one stored ball. With a continuous servo feeder (a "windmill"), a ball is fed every "feed interval" seconds while it spins. Exit speed = flywheel speed / max x "exit speed". An optional hood servo sets the angle between the min and max pitch.
+* **Launcher:** a flywheel motor plus a feeder. With a normal servo feeder, moving it past 0.5 fires one stored ball. With a continuous servo feeder (a "windmill"), a ball is fed every "feed interval" seconds while it spins. Exit speed = flywheel speed / max x "exit speed". An optional hood servo sets the angle between the min and max pitch. Each launched ball takes energy from the flywheel: its speed drops by **Flywheel drop/shot** (default 0.15 = 15 %) and the motor spins back up (a velocity loop in `setVelocity` mode recovers in about 0.2 s; a slower **Spin-up time** recovers more slowly). Firing too fast makes the next ball come out slower and fall short, like on a real robot.
+* **Ball flight:** gravity plus quadratic air drag (drag grows with speed squared). The drag uses an estimated ball mass (pollen ~10 g, nectar ~20 g); change `KIND_MASS_KG` in `sim/geometry.py` if your balls weigh differently. Fast shots lose noticeably more speed than slow ones, so a long shot needs more flywheel speed than the no-drag formula says.
+* **Stored balls** queue inside the robot on a ramp from the intake to the launcher. The first ball in line is the next one to fire.
 
 The examples in `opmodes/` (Python, plus Java versions in `opmodes/java/`) show the whole flow. `Example Red Auto` uses the Pinpoint to drive under the red CELL, launches the 4 pre-loads (which tips the HIVE), and parks. `Example TeleOp` is a field-centric mecanum drive with the intake and launcher.
 

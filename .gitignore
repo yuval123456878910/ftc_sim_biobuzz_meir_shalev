@@ -1,0 +1,19 @@
+# Python caches
+__pycache__/
+*.pyc
+
+# compiled Java (rebuilt automatically when the simulator starts)
+java_runtime/build/
+opmodes/.java_build/
+opmodes/.java_skipped
+
+# local link from an uploaded code folder to its original location (this PC only)
+.source_link
+
+# run reports (personal output, made with the Report button)
+reports/
+
+# editors / OS
+.vscode/
+.idea/
+Thumbs.db

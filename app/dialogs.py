@@ -120,3 +120,85 @@ def choose_folder(title, initialdir=None):
     finally:
         root.destroy()
     return path or None
+
+
+def pick_one(title, message, items):
+    """A list to choose one item from: returns its index, or None if cancelled."""
+    import tkinter as tk
+    root = _root()
+    result = {"v": None}
+    try:
+        win = tk.Toplevel(root)
+        win.title(title)
+        win.attributes("-topmost", True)
+        tk.Label(win, text=message, justify="left", anchor="w").pack(fill="x", padx=12, pady=(10, 4))
+        lb = tk.Listbox(win, height=min(18, len(items)), width=max(30, max(len(i) for i in items) + 2),
+                        activestyle="dotbox", exportselection=False)
+        for it in items:
+            lb.insert("end", it)
+        lb.pack(fill="both", expand=True, padx=12)
+        lb.selection_set(0)
+        lb.focus_set()
+
+        def done(ok):
+            if ok and lb.curselection():
+                result["v"] = lb.curselection()[0]
+            win.destroy()
+        lb.bind("<Double-Button-1>", lambda e: done(True))
+        lb.bind("<Return>", lambda e: done(True))
+        btns = tk.Frame(win)
+        btns.pack(fill="x", padx=12, pady=10)
+        tk.Button(btns, text="Cancel", width=9, command=lambda: done(False)).pack(side="right")
+        tk.Button(btns, text="OK", width=9, command=lambda: done(True)).pack(side="right", padx=6)
+        win.protocol("WM_DELETE_WINDOW", lambda: done(False))
+        win.grab_set()
+        win.wait_window()
+    finally:
+        root.destroy()
+    return result["v"]
+
+
+def _win_clipboard(text):
+    """Windows clipboard via the Win32 API (keeps every character, stays after the program exits)."""
+    import ctypes
+    from ctypes import wintypes
+    user32, kernel32 = ctypes.WinDLL("user32"), ctypes.WinDLL("kernel32")
+    user32.OpenClipboard.argtypes = [wintypes.HWND]
+    user32.SetClipboardData.argtypes = [wintypes.UINT, wintypes.HANDLE]
+    user32.SetClipboardData.restype = wintypes.HANDLE
+    kernel32.GlobalAlloc.argtypes = [wintypes.UINT, ctypes.c_size_t]
+    kernel32.GlobalAlloc.restype = wintypes.HGLOBAL
+    kernel32.GlobalLock.argtypes = [wintypes.HGLOBAL]
+    kernel32.GlobalLock.restype = ctypes.c_void_p
+    kernel32.GlobalUnlock.argtypes = [wintypes.HGLOBAL]
+    data = text.encode("utf-16-le") + b"\x00\x00"
+    if not user32.OpenClipboard(None):
+        return False
+    try:
+        user32.EmptyClipboard()
+        h = kernel32.GlobalAlloc(0x0002, len(data))          # GMEM_MOVEABLE
+        ptr = kernel32.GlobalLock(h)
+        ctypes.memmove(ptr, data, len(data))
+        kernel32.GlobalUnlock(h)
+        return bool(user32.SetClipboardData(13, h))          # CF_UNICODETEXT
+    finally:
+        user32.CloseClipboard()
+
+
+def copy_text(text):
+    """Put text on the clipboard. Returns True if it worked."""
+    if os.name == "nt":
+        try:
+            if _win_clipboard(text):
+                return True
+        except Exception:
+            pass
+    try:
+        root = _root()
+        root.clipboard_clear()
+        root.clipboard_append(text)
+        root.update()
+        root.destroy()
+        return True
+    except Exception:
+        return False

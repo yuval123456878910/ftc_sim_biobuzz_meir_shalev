@@ -22,6 +22,19 @@ NECTAR_R = 3.6 / 2           # red / blue, 3.6 in balls
 POLLEN, RED_NECTAR, BLUE_NECTAR = 0, 1, 2
 KIND_NAMES = {POLLEN: "pollen", RED_NECTAR: "red nectar", BLUE_NECTAR: "blue nectar"}
 KIND_RADIUS = {POLLEN: POLLEN_R, RED_NECTAR: NECTAR_R, BLUE_NECTAR: NECTAR_R}
+# Air drag: deceleration = DRAG_K * speed^2 (per inch), DRAG_K = 0.5 * air density * Cd * area / mass.
+# The manual gives no ball mass: these assume light plastic balls (pollen ~10 g, nectar ~20 g, Cd 0.47).
+# Raise the mass (lower DRAG_K) for heavier balls, set 0 to turn drag off.
+AIR_DENSITY = 1.2            # kg/m^3
+BALL_CD = 0.47               # drag coefficient of a sphere
+KIND_MASS_KG = {POLLEN: 0.010, RED_NECTAR: 0.020, BLUE_NECTAR: 0.020}
+
+
+def drag_k(kind):
+    """Quadratic drag constant in 1/inch for a ball kind."""
+    import math as _m
+    r_m = KIND_RADIUS[kind] * 0.0254
+    return 0.5 * AIR_DENSITY * BALL_CD * _m.pi * r_m * r_m / KIND_MASS_KG[kind] * 0.0254
 
 # ---------------------------------------------------------------- HIVE structure (9.6)
 FRAME_HALF_X = 49.46 / 2     # frame width (x)

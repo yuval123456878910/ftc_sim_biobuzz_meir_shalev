@@ -24,7 +24,8 @@ COMPONENT_DEFAULTS = {
     "odometry": {},
     "intake": {"motor": "intake", "width": 12.0, "capacity": 5, "assist_reach": 3.0},
     "launcher": {"pitch": 45.0, "max_speed": 300.0, "motor": "flywheel", "feeder": "feeder",
-                 "hood": "", "pitch_min": 25.0, "pitch_max": 70.0, "feed_interval": 0.25},
+                 "hood": "", "pitch_min": 25.0, "pitch_max": 70.0, "feed_interval": 0.25,
+                 "shot_slowdown": 0.15},   # flywheel speed lost per ball launched (0.15 = 15 %)
     "motor": {"max_rpm": 312.0, "ticks_per_rev": 537.7},
     "servo": {},
     "crservo": {},
@@ -52,6 +53,11 @@ DEFAULT_CONFIG = {
     "model": {"file": "", "units": "auto", "scale": 1.0, "rotation": [0.0, 0.0, 0.0],
               "offset": [0.0, 0.0, 0.0], "show_hitbox": False},
     "start_pose": None,                    # {"x":..,"y":..,"heading":..} or null = alliance default
+    # per-device settings from the editor's Motors / Servos tabs, by hardware name:
+    #   motor: max_rpm, ticks_per_rev, reversed (mounted backwards), power (max output %), spin_up (s)
+    #   servo: reversed, travel_time (s for the full 0..1 range), power (CR servo max output %)
+    "motor_settings": {},
+    "servo_settings": {},
     "components": [
         {"type": "imu", "name": "imu", "pos": [0, 0, 4], "yaw": 0},
         {"type": "odometry", "name": "pinpoint", "pos": [0, 0, 1], "yaw": 0},
@@ -158,6 +164,11 @@ def rename_device(cfg, old, new):
             lst = [new if s == old else s for s in c["assist_servos"]]
             n += sum(1 for a, b in zip(c["assist_servos"], lst) if a != b)
             c["assist_servos"] = lst
+    for key in ("motor_settings", "servo_settings"):
+        d = cfg.get(key)
+        if d and old in d:
+            d[new] = d.pop(old)
+            n += 1
     return n
 
 
@@ -316,6 +327,13 @@ class MotorState:
         self.target_velocity = None  # setVelocity (ticks/s)
         self.applied = 0.0          # power actually applied after control mode (motor sense)
         self.is_drive = False
+        self.mount = 1              # -1: mounted / wired backwards (shaft turns the other way for + power)
+        self.power_limit = 1.0      # max output (1.0 = 100 %), e.g. a weak motor or a slipping belt
+        self.spin_up = None         # seconds to reach speed (None = 0.25 s default)
+
+    def output(self):
+        """What the mechanism actually gets: applied power, mounting direction and power limit."""
+        return self.applied * self.mount * self.power_limit
 
     def position(self):
         return int(round((self.raw_ticks - self.offset) * self.direction))
@@ -333,7 +351,9 @@ class MotorState:
                 cmd = max(-1.0, min(1.0, err * 0.01)) * abs(p)
             return cmd * self.direction
         if self.target_velocity is not None and self.mode == "RUN_USING_ENCODER":
-            return max(-1.0, min(1.0, self.target_velocity / self.max_tps)) * self.direction
+            # the velocity PID reaches the target as long as the (limited) motor is fast enough
+            cap = self.max_tps * max(0.05, self.power_limit)
+            return max(-1.0, min(1.0, self.target_velocity / cap)) * self.direction
         return max(-1.0, min(1.0, p)) * self.direction
 
     def busy(self):
@@ -342,11 +362,11 @@ class MotorState:
     def update_free(self, dt):
         """Non-drive motor: simple first-order speed model."""
         self.applied = self.compute_applied()
-        target = self.applied * self.max_tps
+        target = self.applied * self.power_limit * self.max_tps
         if self.applied == 0.0 and not self.zero_power_brake:
-            k = 1.5
+            k = 1.5 if self.spin_up is None else 0.4 / max(0.02, self.spin_up)
         else:
-            k = 12.0
+            k = 12.0 if self.spin_up is None else 3.0 / max(0.02, self.spin_up)
         self.raw_tps += (target - self.raw_tps) * min(1.0, k * dt)
         self.raw_ticks += self.raw_tps * dt
 
@@ -361,6 +381,19 @@ class ServoState:
         self.direction = 1
         self.scale = (0.0, 1.0)
         self.actual = 0.5           # moves toward commanded at finite speed
+        self.mount = 1              # -1: mounted backwards (horn turns the other way)
+        self.travel_time = 0.286    # seconds for the full 0..1 range
+        self.power_limit = 1.0      # CR servo max output
+
+    @property
+    def phys(self):
+        """Where the horn really is (0..1), after mounting direction."""
+        return self.actual if self.mount == 1 else 1.0 - self.actual
+
+    @property
+    def phys_power(self):
+        """CR servo: what the wheel really gets."""
+        return self.power * self.mount * self.power_limit
 
     def update(self, dt):
         if self.continuous:
@@ -368,7 +401,7 @@ class ServoState:
         if self.commanded is None:
             return
         tgt = self.commanded
-        step = 3.5 * dt             # ~0.28 s for full travel
+        step = dt / max(0.02, self.travel_time)
         if abs(tgt - self.actual) <= step:
             self.actual = tgt
         else:
@@ -441,8 +474,35 @@ class Robot:
             if t == "intake":
                 for sv in c.get("assist_servos", []) or []:
                     self.servos.setdefault(sv, old_servos.get(sv) or ServoState(sv, True))
+        # component motors: the editor may change max_rpm / ticks_per_rev on a motor that already exists
+        for c in self.components:
+            if c["type"] == "motor" and c["name"] in self.motors:
+                m = self.motors[c["name"]]
+                m.ticks_per_rev = float(c.get("ticks_per_rev", 537.7))
+                m.max_tps = float(c.get("max_rpm", 312)) / 60.0 * m.ticks_per_rev
+        self._apply_device_settings(cfg)
         self.mech = {c["name"]: {"cooldown": 0.0, "last_feed": 0.0} for c in self.components
                      if c["type"] in ("intake", "launcher")}
+
+    def _apply_device_settings(self, cfg):
+        """Motors / Servos tab settings (cfg["motor_settings"], cfg["servo_settings"])."""
+        ms_all = cfg.get("motor_settings") or {}
+        for name, m in self.motors.items():
+            ms = ms_all.get(name) or {}
+            if not m.is_drive:
+                if "ticks_per_rev" in ms:
+                    m.ticks_per_rev = float(ms["ticks_per_rev"])
+                if "max_rpm" in ms:
+                    m.max_tps = float(ms["max_rpm"]) / 60.0 * m.ticks_per_rev
+            m.mount = -1 if ms.get("reversed") else 1
+            m.power_limit = max(0.0, min(1.0, float(ms.get("power", 100)) / 100.0))
+            m.spin_up = float(ms["spin_up"]) if ms.get("spin_up") else None
+        ss_all = cfg.get("servo_settings") or {}
+        for name, sv in self.servos.items():
+            ss = ss_all.get(name) or {}
+            sv.mount = -1 if ss.get("reversed") else 1
+            sv.travel_time = float(ss.get("travel_time", 0.286))
+            sv.power_limit = max(0.0, min(1.0, float(ss.get("power", 100)) / 100.0))
 
     def comp(self, name):
         for c in self.components:
@@ -515,7 +575,7 @@ class Robot:
         if not m:
             return 0.0
         m.applied = m.compute_applied()
-        p = m.applied
+        p = m.output()
         if self.mirrored_side != "none" and key.endswith(self.mirrored_side):
             p = -p            # motor turns its shaft forward, but the wheel goes backward
         return p
@@ -569,7 +629,7 @@ class Robot:
             m = self.motors.get(n) if n else None
             if not m:
                 continue
-            ticks = dist / self.wheel_circ * self.drive_tpr
+            ticks = dist / self.wheel_circ * self.drive_tpr * m.mount
             if self.mirrored_side != "none" and key.endswith(self.mirrored_side):
                 ticks = -ticks
             m.raw_ticks += ticks
@@ -593,15 +653,19 @@ class Robot:
 
     # ---------------- mechanisms helpers
     def motor_applied(self, name):
+        """Mechanism motor output (+ = the mechanism's forward way), after direction / mounting / power limit."""
         m = self.motors.get(name)
-        return m.compute_applied() if m else 0.0
+        if not m:
+            return 0.0
+        m.applied = m.compute_applied()
+        return m.output()
 
     def launcher_pitch(self, c):
         hood = c.get("hood")
         s = self.servos.get(hood) if hood else None
         if s and s.commanded is not None:
             lo, hi = float(c.get("pitch_min", 25)), float(c.get("pitch_max", 70))
-            return math.radians(lo + (hi - lo) * s.actual)
+            return math.radians(lo + (hi - lo) * s.phys)
         return math.radians(float(c.get("pitch", 45)))
 
     def flywheel_ratio(self, c):

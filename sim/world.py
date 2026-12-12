@@ -95,6 +95,7 @@ class World:
         self.robots = []
         self.time = 0.0
         self.events = []          # (time, text)
+        self.recorder = None      # sim.report.Recorder: notes shots, intakes, bumps for the run report
         self.n = 0
         self.reset_field()
 
@@ -137,6 +138,7 @@ class World:
         self.vel = np.zeros((self.n, 3))
         self.state = np.array(self.state, dtype=int)
         self.radius = np.array([G.KIND_RADIUS[int(k)] for k in self.kind])
+        self.drag = np.array([G.drag_k(int(k)) for k in self.kind])
         self.no_cell_until = np.zeros(self.n)
         self.no_robot_until = np.zeros(self.n)
         self.owner_robot = -np.ones(self.n, dtype=int)
@@ -163,6 +165,7 @@ class World:
         self.vel = np.vstack([self.vel, [0, 0, 0]])
         self.state = np.append(self.state, FREE)
         self.radius = np.append(self.radius, G.KIND_RADIUS[kind])
+        self.drag = np.append(self.drag, G.drag_k(kind))
         self.no_cell_until = np.append(self.no_cell_until, 0.0)
         self.no_robot_until = np.append(self.no_robot_until, 0.0)
         self.owner_robot = np.append(self.owner_robot, -1)
@@ -201,24 +204,40 @@ class World:
         self._hives(dt)
         self._balls(dt)
         self._sync_contained()
+        if self.recorder:
+            self.recorder.on_step(self)
 
     # ------------------------------------------------------------------ robots
     def static_circles(self, h):
-        """Obstacles at height h as (x, y, r): flowers and hive legs."""
+        """Obstacles at height h as (x, y, r): flowers and hive legs (they never move: cached)."""
+        cache = self.__dict__.setdefault("_circles_cache", {})
+        key = round(float(h), 1)
+        if key in cache:
+            return cache[key]
         out = [(f.x, f.y, G.FLOWER_TUBE_R) for f in self.flowers]
         # sample the leaning legs between the floor and height h
         for hh in np.linspace(0, min(h, G.PIVOT_Z - 2), 6):
             for (x, y) in G.hive_leg_points(hh):
                 out.append((x, y, 0.9))
+        cache[key] = out
         return out
 
     def _robot_collisions(self, r):
+        pushed = {}
+        nf = len(self.flowers)
+        circles = self.static_circles(r.height)
+        reach = math.hypot(r.hl, r.hw)
         for _ in range(3):
-            for (cx, cy, cr) in self.static_circles(r.height):
+            for i, (cx, cy, cr) in enumerate(circles):
+                if abs(cx - r.x) > reach + cr or abs(cy - r.y) > reach + cr:
+                    continue
                 p = obb_circle_push(r.x, r.y, r.th, r.hl, r.hw, cx, cy, cr)
                 if p:
                     r.x += p[0] * p[2]
                     r.y += p[1] * p[2]
+                    what = "a FLOWER" if i < nf else "a HIVE leg"
+                    pushed[what] = pushed.get(what, 0.0) + abs(p[2])
+            x0, y0 = r.x, r.y
             # walls
             cs = r.corners()
             lim = G.FIELD_HALF
@@ -234,6 +253,13 @@ class World:
             mny = min(c[1] for c in cs)
             if mny < -lim:
                 r.y += -lim - mny
+            w = math.hypot(r.x - x0, r.y - y0)
+            if w > 0:
+                pushed["the field wall"] = pushed.get("the field wall", 0.0) + w
+        if self.recorder and not r.dummy:
+            for what, amt in pushed.items():
+                if amt > 0.005:
+                    self.recorder.on_contact(self, r, what, amt)
 
     def _robot_robot(self):
         rs = self.robots
@@ -281,7 +307,7 @@ class World:
                 if ss is None:
                     continue
                 # a CR servo configured as a plain Servo spins with (position - 0.5): 1.0 = full speed
-                pw = ss.power if ss.continuous else 2 * ((ss.commanded if ss.commanded is not None else 0.5) - 0.5)
+                pw = ss.phys_power if ss.continuous else 2 * ((ss.commanded if ss.commanded is not None else 0.5) - 0.5)
                 if abs(pw) > 0.3:
                     half_w += float(c.get("assist_reach", 3.0)) / 2
             yaw = r.th + math.radians(c.get("yaw", 0))
@@ -299,6 +325,8 @@ class World:
                 self.state[best] = HELD
                 self.owner_robot[best] = r.id
                 r.stored.append(int(best))
+                if self.recorder:
+                    self.recorder.on_intake(self, r, best, "the floor")
                 st["cooldown"] = 0.12 / max(0.3, p)
                 return
             # pull pollen from the bottom of a flower (retrieval opening)
@@ -310,6 +338,8 @@ class World:
                         self.state[b] = HELD
                         self.owner_robot[b] = r.id
                         r.stored.append(b)
+                        if self.recorder:
+                            self.recorder.on_intake(self, r, b, "a FLOWER")
                         st["cooldown"] = 0.35
                         return
         else:  # reverse: spit one ball out the front
@@ -326,11 +356,11 @@ class World:
         if s is not None and s.continuous:
             # continuous feeder (e.g. a "windmill" on a CR servo): feeds a ball every feed_interval
             # seconds while it spins
-            pw = abs(s.power)
+            pw = abs(s.phys_power)
             if pw > 0.3 and st["cooldown"] <= 0:
                 fire = True
         elif s is not None:
-            val = s.actual
+            val = s.phys
             if val > 0.5 and st["last_feed"] <= 0.5:
                 fire = True
             st["last_feed"] = val
@@ -343,13 +373,28 @@ class World:
         yaw = r.th + math.radians(c.get("yaw", 0))
         pitch = r.launcher_pitch(c)
         speed = float(c.get("max_speed", 300)) * r.flywheel_ratio(c)
+        fly = r.motors.get(c.get("motor", ""))
+        tps_before = abs(fly.raw_tps) if fly else None
         v = (math.cos(pitch) * math.cos(yaw) * speed + r.vx,
              math.cos(pitch) * math.sin(yaw) * speed + r.vy,
              math.sin(pitch) * speed)
         self._release(b, (lx, ly, lz), v)
+        if self.recorder:
+            m = r.motors.get(c.get("motor", ""))
+            fw = None
+            if m:
+                fw = {"motor": m.name, "tps": round(tps_before, 1), "max_tps": round(m.max_tps, 1),
+                      "ratio_of_max": round(r.flywheel_ratio(c), 3), "power_set": round(m.power, 3),
+                      "target_tps_set": None if m.target_velocity is None else round(m.target_velocity, 1),
+                      "mode": m.mode}
+            self.recorder.on_launch(self, r, c, b, (lx, ly, lz), v, {
+                "pitch_deg": math.degrees(pitch), "yaw_deg": math.degrees(yaw), "flywheel": fw})
+        # the ball takes energy from the flywheel: it slows down and the motor has to spin back up
+        if fly is not None:
+            fly.raw_tps *= 1.0 - max(0.0, min(0.9, float(c.get("shot_slowdown", 0.15))))
         st["cooldown"] = float(c.get("feed_interval", 0.25))
         if s is not None and s.continuous:
-            st["cooldown"] /= max(0.3, abs(s.power))
+            st["cooldown"] /= max(0.3, abs(s.phys_power))
 
     def _release(self, b, p, v):
         if self.state[b] == HELD:
@@ -415,8 +460,9 @@ class World:
         V[fr, 0:2] *= max(0.0, 1.0 - 1.6 * dt)
         slow = np.hypot(V[fr, 0], V[fr, 1]) < 0.4
         V[fr[slow], 0:2] = 0.0
-        # air drag
-        V[free] *= (1.0 - 0.05 * dt)
+        # air drag: quadratic in speed (only matters in flight; rolling balls are slow)
+        spd = np.linalg.norm(V[free], axis=1)
+        V[free] *= np.maximum(0.0, 1.0 - self.drag[free] * spd * dt)[:, None]
         # walls (only below the wall top)
         lim = G.FIELD_HALF
         for ax in (0, 1):
@@ -554,10 +600,33 @@ class World:
                 self.vel[b] = 0
         for r in self.robots:
             for k, b in enumerate(r.stored):
-                lx = -r.hl * 0.3 + (k % 3) * 3.0 - 3.0
-                ly = (k // 3) * 3.2 - 1.6
-                self.pos[b] = r.to_world(lx, ly, r.height * 0.55 + 1.0)
+                self.pos[b] = r.to_world(*self._storage_slot(r, k, self.radius[b]))
                 self.vel[b] = 0
+
+    def _storage_slot(self, r, k, rb):
+        """Where the k-th stored ball sits inside the robot (robot frame). With an intake and a launcher
+        the balls queue on a ramp from the launcher (ball 0 = next to fire) back toward the intake."""
+        comps = r.cfg.get("components", [])
+        la = next((c for c in comps if c.get("type") == "launcher"), None)
+        it = next((c for c in comps if c.get("type") == "intake"), None)
+        if la is None or it is None:
+            per_row = 3
+            row, col = divmod(k, per_row)
+            return (-r.hl * 0.3 + (col - 1) * (2 * rb + 0.3), (row - 0.5) * (2 * rb + 0.3), rb + 1.5)
+        (ax, ay, az), (bx, by, bz) = la.get("pos", (0, 0, 0)), it.get("pos", (0, 0, 0))
+        length = max(1e-6, math.hypot(bx - ax, by - ay))
+        gap = 2 * rb + 0.3
+        fit = max(1, int(length // gap))
+        layer, i = divmod(k, fit)
+        t = min(1.0, (i + 0.5) * gap / length)
+        x = ax + (bx - ax) * t
+        y = ay + (by - ay) * t
+        lim = r.hl - rb - 0.3
+        x = max(-lim, min(lim, x))
+        z_hi = max(rb + 1.0, az - rb - 0.5)          # just under the launcher
+        z_lo = max(rb + 0.5, bz + rb * 0.5)          # just behind the intake
+        z = z_hi + (z_lo - z_hi) * t + layer * 2 * rb
+        return (x, y, z)
 
     # ------------------------------------------------------------------ sensors
     def raycast(self, o, d, max_dist=400.0, ignore_robot=None, include_balls=True):
