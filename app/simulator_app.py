@@ -2,6 +2,7 @@
 import copy
 import math
 import os
+import textwrap
 import time as time_mod
 import traceback
 
@@ -844,5 +845,9 @@ class SimApp:
         self.error_label.text = self.error_text
         self.error_label.color = (color.rgb(1, 0.85, 0.4) if self.error_text.startswith("Note:")
                                   else color.rgb(1, 0.45, 0.45))
-        ev = self.world.events[-9:]
-        self.events_text.text = "\n".join(f"{t:5.1f}s  {e}" for t, e in ev)
+        lines = []
+        for t, e in self.world.events[-9:]:          # wrap long events (fouls) to the panel width
+            parts = textwrap.wrap(e, 38) or [""]
+            lines.append(f"{t:5.1f}s  {parts[0]}")
+            lines.extend("        " + p for p in parts[1:])
+        self.events_text.text = "\n".join(lines[-12:])

@@ -97,6 +97,7 @@ class Recorder:
         self.events = []
         self.notes = []
         self.runs = []                        # OpModes that ran: name, kind, file, start, end, state
+        self.fouls = []                       # penalties called by the referee (sim/referee.py)
         self._next_path = 0.0
         self._seen_events = set()
 
@@ -159,6 +160,9 @@ class Recorder:
         shot["_tgt"] = tgt
         shot["_prev_local"] = hive.to_local(*pos)
         shot["_t_launch"] = world.time
+
+    def on_foul(self, world, foul):
+        self.fouls.append(dict(foul))
 
     def on_intake(self, world, robot, b, source):
         self.intakes.append({"t": _r(world.time), "robot": robot.cfg.get("name", "robot"),
@@ -356,6 +360,12 @@ class Recorder:
                 rng = f"{lo_:.0f}" if round(lo_) == round(hi_) else f"{lo_:.0f}-{hi_:.0f}"
                 out.append(f"Aim was off by {rng} deg on "
                            f"{len(off)} shot(s) (robot heading / turret not pointed at the HIVE cell).")
+        own = [f for f in self.fouls if not f.get("dummy")]
+        if own:
+            pts = sum(f["would_be_points"] for f in own)
+            rules = ", ".join(sorted({f["rule"] for f in own}))
+            out.append(f"PENALTIES: {len(own)} call(s) against your robot ({rules})"
+                       + (f", worth {pts} points to the opponent" if pts else "") + " - see Penalties.")
         scored = sum(1 for s in self.shots if s["result"] and s["result"].startswith("SCORED"))
         if self.shots and not missed and scored:
             out.append(f"All {scored} judged shots scored.")
@@ -382,6 +392,7 @@ class Recorder:
             "opmodes": self.runs,
             "problems": self.problems(),
             "shots": [clean(s) for s in self.shots],
+            "penalties": self.fouls,
             "intakes": self.intakes,
             "contacts": [clean(c) for c in self.contacts],
             "errors": self.errors,
@@ -462,6 +473,21 @@ class Recorder:
             s0 = self.shots[0]
             L.append(f"- Launcher setup: `{json.dumps(s0['launcher_settings'])}`")
             L.append("")
+        L.append("## Penalties")
+        L.append("")
+        if self.fouls:
+            L.append("Rule numbers are from the BIOBUZZ Competition Manual, section 11.4. MINOR FOUL = 5 points and "
+                     "MAJOR FOUL = 20 points for the OTHER alliance. 'sandbox' = practice, not scored.")
+            L.append("")
+            for f in self.fouls:
+                who = "dummy robot" if f.get("dummy") else f["robot"]
+                pts = (f"+{f['points']} to the opponent" if f["scored"] else
+                       (f"would be +{f['would_be_points']}" if f["would_be_points"] else "no points"))
+                L.append(f"- {f['t']} s ({f['phase']}): **{f['level']} {f['rule']}** ({f['title']}) - "
+                         f"{who} ({f['alliance']}) {f['text']}. {pts}.")
+        else:
+            L.append("None.")
+        L.append("")
         L.append("## Intake")
         L.append("")
         if self.intakes:

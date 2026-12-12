@@ -111,6 +111,27 @@ that use them) are skipped, and the rest of your OpModes still load. The left pa
   right panel, then click on the robot to move it there.
 * The settings are saved in the robot JSON under `motor_settings` and `servo_settings` (by hardware name).
 
+## Penalties (automatic referee)
+
+The simulator calls the BIOBUZZ fouls it can detect (manual section 11.4). A **MINOR FOUL** gives the other
+alliance 5 points and a **MAJOR FOUL** 20. They show in the EVENTS list, as **PENALTIES** in the other
+alliance's score, and in the run report.
+
+| Rule | When it is called | Penalty |
+|---|---|---|
+| G402 | During AUTO: taking a ball from the opponent's half, or touching an opponent robot on their half | MAJOR (once per match) |
+| G403 | Motors powered during the 8 s AUTO-TELEOP transition | Warning |
+| G407 | Holding 5 balls | Warning; 6+ balls or 3 times: MAJOR + yellow card |
+| G408 | Holding the opponent's NECTAR | Warning; 3 times: yellow card |
+| G410 | NECTAR going into a FLOWER before the last 60 s | MAJOR per NECTAR |
+| G417 | Hitting the HIVE frame: faster than 30 in/s, or 3 times in 10 s | Warning; ramming: MAJOR + yellow card |
+| G421 | Pinning an opponent robot against the wall or a field element for more than 3 s | MAJOR, plus another every 3 s |
+
+Rules the manual only penalizes "if STRATEGIC" get a VERBAL WARNING first, and a foul when the robot does
+what the manual lists as STRATEGIC (ramming, 6+ balls, repeating it). Human player rule G426 (NECTAR too
+early) is enforced instead: the N key only enters NECTAR when it is allowed. In Sandbox the same checks
+run, but nothing is scored: the event says what it *would* cost. Test pinning with **+ Dummy robot**.
+
 ## Run reports (for fixing your code with an AI)
 
 The simulator records every run: each shot, intake, bump into the field, crash and telemetry line.

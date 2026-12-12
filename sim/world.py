@@ -96,6 +96,7 @@ class World:
         self.time = 0.0
         self.events = []          # (time, text)
         self.recorder = None      # sim.report.Recorder: notes shots, intakes, bumps for the run report
+        self.referee = None       # sim.referee.Referee: calls fouls (set by the Match)
         self.n = 0
         self.reset_field()
 
@@ -148,6 +149,8 @@ class World:
             self.preload_robots()
         self._sync_contained()
         self.events = []
+        if self.referee:
+            self.referee.reset()
 
     def preload_robots(self):
         """4 pre-load pollen per robot (10.3.1). Extra robots share the same rule.
@@ -215,6 +218,8 @@ class World:
         self._hives(dt)
         self._balls(dt)
         self._sync_contained()
+        if self.referee:
+            self.referee.step(dt)
         if self.recorder:
             self.recorder.on_step(self)
 
@@ -235,6 +240,7 @@ class World:
 
     def _robot_collisions(self, r):
         pushed = {}
+        speed = math.hypot(r.vx, r.vy)
         nf = len(self.flowers)
         circles = self.static_circles(r.height)
         reach = math.hypot(r.hl, r.hw)
@@ -271,6 +277,10 @@ class World:
             for what, amt in pushed.items():
                 if amt > 0.005:
                     self.recorder.on_contact(self, r, what, amt)
+        if self.referee:
+            for what, amt in pushed.items():
+                if amt > 0.005:
+                    self.referee.on_static_contact(r, what, speed)
 
     def _robot_robot(self):
         rs = self.robots
@@ -280,6 +290,8 @@ class World:
                 m = sat(a.corners(), b.corners())
                 if m:
                     nx, ny, d = m
+                    if self.referee:
+                        self.referee.on_robot_contact(a, b)
                     wa = 0.0 if a.dummy and not b.dummy else 0.5
                     if b.dummy and not a.dummy:
                         wa = 1.0
@@ -338,6 +350,8 @@ class World:
                 r.stored.append(int(best))
                 if self.recorder:
                     self.recorder.on_intake(self, r, best, "the floor")
+                if self.referee:
+                    self.referee.on_intake(r, best)
                 st["cooldown"] = 0.12 / max(0.3, p)
                 return
             # pull pollen from the bottom of a flower (retrieval opening)
@@ -507,6 +521,8 @@ class World:
                 if top + 2 * rb <= G.FLOWER_TOP_Z + rb + 0.5:
                     f.stack.append(int(b))
                     self.state[b] = IN_FLOWER
+                    if self.referee:
+                        self.referee.on_flower(b)
                     return
             if z < G.FLOWER_TOP_Z + 1.3 and d < G.FLOWER_TUBE_R + rb:
                 if d < 1e-6:

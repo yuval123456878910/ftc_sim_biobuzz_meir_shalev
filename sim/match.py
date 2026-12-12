@@ -1,5 +1,6 @@
 """Match timing (AUTO 0:30, transition 0:08, TELEOP 2:00) and BIOBUZZ scoring (Table 10-2)."""
 from . import geometry as G
+from .referee import Referee
 from .world import IN_CELL
 
 
@@ -16,6 +17,8 @@ class Match:
         self.auto_human_player = True
         self.listeners = []          # callables(phase) when the phase changes
         world.on_tip = self._on_tip
+        self.referee = Referee(world, self)        # calls fouls; points go to the other alliance
+        world.referee = self.referee
 
     # ------------------------------------------------------------------ control
     def start(self):
@@ -25,6 +28,7 @@ class Match:
         self.final = None
         self.unlocked = {"red": 0, "blue": 0}
         self.entered = {"red": 0, "blue": 0}
+        self.referee.reset()
         self._set_phase("auto")
 
     def abort(self):
@@ -133,6 +137,7 @@ class Match:
                 "Bottom NECTAR": bottom * G.PTS_BOTTOM_NECTAR,
                 "GARDEN": gardens[al] * G.PTS_GARDEN,
                 "PARK": now_rp[al]["park"],
+                "PENALTIES": self.referee.points_for(al) if in_match else 0,
             }
             total = sum(d.values())
             rp = []

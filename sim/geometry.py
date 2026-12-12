@@ -95,6 +95,8 @@ PTS_CELL = 2
 PTS_BOTTOM_NECTAR = 5
 PTS_FLOWER_OWNED = 2
 PTS_GARDEN = 1
+PTS_MINOR_FOUL = 5            # credited to the opponent (11.2)
+PTS_MAJOR_FOUL = 20
 
 # default start poses (touching the wall, own side, outside the loading zone)
 DEFAULT_START = {"red": (-72.0 + 9.0, 10.0, 0.0), "blue": (72.0 - 9.0, -10.0, 180.0)}
