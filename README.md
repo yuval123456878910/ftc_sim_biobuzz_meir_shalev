@@ -1,0 +1,213 @@
+# FTC BIOBUZZ 3D Simulator (Python)
+
+A 3D simulator of the 2026-2027 FIRST Tech Challenge game **BIOBUZZ**, built from the competition manual (TU13).
+It has the full field (HIVE structure with tipping HIVES, CELLS, FLOWERS, GARDENS, LOADING ZONES and alliance
+areas) and all scoring elements. You can drive a robot, run your own autonomous and TeleOp code, and simulate a
+whole match with live scoring.
+
+## Install and run
+
+```powershell
+pip install -r requirements.txt
+python main.py
+```
+
+On Windows you can also double-click `run.bat`. To start with your own robot: `python main.py robots\my_robot.json`.
+
+Java OpModes also need a Java JDK (17 or newer). The simulator finds it through JAVA_HOME or PATH, in the usual
+install folders, or Android Studio's built-in JDK, so if you already program your robot in Android Studio there
+is nothing to install.
+
+## goBILDA StarterBot (Mecanum) for BIOBUZZ
+
+`robots/gobilda_starterbot.json` is goBILDA's FTC StarterBot with Mecanum Wheels (2026-2027), built from its
+resource guide (CAD, assembly instructions and example code):
+
+```powershell
+python main.py robots\gobilda_starterbot.json
+```
+
+* **3D model:** the real CAD, reduced to about 335k triangles (`robots/models/gobilda_starterbot.ply`).
+  The robot is 17.8 x 17.8 in and 12.2 in tall.
+* **Hardware names match goBILDA's code:** `left_front_drive`, `right_front_drive`, `left_back_drive`, `right_back_drive`
+  (19.2:1 motors), `intake` (50.9:1 motor driving the Gecko-wheel roller), `launcher` (1:1 motor, 28 ticks/rev),
+  and the continuous servos `windmillServo` (feeds the launcher), `left_intake_servo` and `right_intake_servo`
+  (the corner wheels). There is also the Control Hub `imu`.
+* **How it scores:** it intakes over the front and launches out of the **back**, about 62 degrees up. With
+  the launcher at goBILDA's 1250 ticks/s, put the robot's front against the audience wall under your CELL
+  (x about -16 to -9.5 for red) and fire. 4 POLLEN there tips the HIVE.
+* **goBILDA's example TeleOp** (`opmodes/java/starterbot/BioBuzzStarterbotTeleopMecanum.java`,
+  "Mec BioBuzz StarterBot Teleop") runs unchanged: left stick drives, right stick turns, right trigger
+  intakes, left trigger reverses, and holding the right bumper spins up the launcher. The windmill feeds
+  once the launcher is above 1200 ticks/s.
+* **StarterBot Red Auto** (`opmodes/java/starterbot/StarterBotRedAuto.java`) uses only the kit's sensors
+  (drive encoders + IMU). It drives to the audience wall, launches the 4 pre-loads (tipping the HIVE), and
+  parks in the LOADING ZONE. In the simulator it scores 37 points in auto.
+* To rebuild the model from a newer CAD release: convert the STEP to GLB (`pip install cascadio`), then run
+  `robots/models/make_starterbot_mesh.py in.glb out.ply` (it needs `fast-simplification` and `scipy`).
+
+## Team robot: Meir Shalev
+
+`robots/meir_shalev.json` was generated from the team's code (`FTC-Meir-Shalev/TeamCode`). It is the
+StarterBot, with every name and direction from that code:
+
+```powershell
+python main.py robots\meir_shalev.json
+```
+
+* Drive: `frontLeft`, `frontRight`, `backLeft`, `backRight`. The code reverses the **right** side, so the
+  config has `"mirrored_side": "right"`.
+* `intake` motor, `shooter` (DcMotorEx, 6000 rpm, 28 ticks/rev), the `windmill` CR servo feeding the shooter, and
+  `servoLeft` / `servoRight`: continuous servos configured as plain Servo (1.0 = spin, 0.5 = stop) that turn
+  the intake side wheels.
+* `FrontDistanceSencor` and `LeftDinstanceSensor` (spelled exactly like the code), the `imu`, and the
+  Limelight 3A as a camera named `limelight`.
+* Click **Upload folder...** and pick the `FTC-Meir-Shalev` folder. Main Controller, Parking,
+  Drive Main, Motor Test, Wall Distance Test, List Hardware and Qr Main load; files that can only build on
+  the robot (`SensorColor`, `servo_util`, `desktop/ConsoleInputPrinter`) are skipped with a note.
+* Controls (from the code): gamepad 1 drives; on gamepad 2, hold **R2** to aim and shoot one ball,
+  **R1** runs the windmill by hand, **cross** / **L1** runs the intake. Set **Keys: Both** to do it all from
+  the keyboard (C = R2, E = R1, K = cross).
+* Measure on the real robot and fix in the editor: the Limelight and distance sensor positions.
+
+## The three modes (top-left buttons)
+
+| Mode | What it is for |
+|---|---|
+| **Sandbox** | Free play. INIT / START / STOP any autonomous or TeleOp whenever you like. Drag the robot or any ball with the left mouse button (mouse wheel while dragging = rotate the robot). An autonomous stops itself after 30 s, like the Driver Station timer. |
+| **Match** | One full match: AUTO 0:30, an 8 s transition, then TELEOP 2:00 (the last 60 s is the endgame). Pick your AUTO and TELEOP and press **START MATCH**. The field and robots reset, your auto runs, then your TeleOp is initialized and started for you. The score is live, and FINAL appears when the match ends. The human player enters NECTAR into your LOADING ZONE automatically each time your HIVE tips (switch to manual with the HP button, then press **N**). |
+| **Robot Editor** | Robot size, drive type and speed, motor names, alliance, start pose. **Load model...** imports your robot CAD (STL, OBJ, GLB/GLTF, PLY, 3MF). Then add sensors and mechanisms and **left-click on the robot** to place the selected one there. Fine-tune with the +/- buttons (hold Shift for bigger steps), the arrow keys / PageUp / PageDown, and `[` `]` to turn it. **Hardware names...** lists every name your code can pass to `hardwareMap.get(...)`. **Rename** changes a name everywhere in the robot config (drive motors, devices, and the mechanisms that use them). It then offers to replace the old name in your OpMode files under `opmodes/`. **Add a device** (Motor, Servo, CR servo, Distance, Color, Touch, IMU, Webcam, Pinpoint) asks for its name, like adding it in the Driver Station config; then go Back and left-click the robot to place it. **Add missing devices from my code** scans your OpModes for `hardwareMap.get(...)` names the robot doesn't have and lets you tick which ones to add (the type comes from the class in the call, e.g. `DcMotorEx` is a motor). Save writes the robot JSON. |
+
+**Drive direction:** `drive.mirrored_side` says which side's motors are mounted mirrored: `"left"` (the
+default, so your code reverses the left motors), `"right"`, or `"none"`. Match what your code's
+`setDirection(REVERSE)` calls expect.
+
+**Limelight 3A:** add a camera (Webcam) device with the Limelight's name; `hardwareMap.get(Limelight3A.class, name)`
+then returns a simulated Limelight. Its AprilTag (fiducial) results use the camera's position, field of view
+and range: `getLatestResult()`, `getFiducialResults()`, `getTx()` / `getTy()`, `getTargetXDegrees()`,
+`getTargetPoseCameraSpace()`, `getBotpose()`. Color and neural pipelines return no targets.
+
+**Java files that don't compile** in the simulator (Android-only code, libraries it doesn't have, or files
+that use them) are skipped, and the rest of your OpModes still load. The left panel lists what was skipped.
+
+## Controls
+
+* **Camera:** right-drag rotates, middle-drag (or Shift + right-drag) pans, wheel zooms. Keys **1-5** switch between the audience, top, red driver, blue driver and follow-robot views.
+* **Gamepads:** the 1st USB/Xbox/PlayStation controller is `gamepad1` and the 2nd is `gamepad2`.
+* **Keyboard:** it stands in for a gamepad: W/A/S/D left stick, arrow keys right stick, K=A (cross), L=B (circle),
+  J=X (square), I=Y (triangle), Q/E bumpers, Z/C triggers, T/G/F/H dpad, Enter=start, Backspace=back.
+  The **Keys:** button at the top (or **F2**) picks which gamepad it controls: **GP1**, **GP2**, or **Both**.
+  Use **Both** to test a two-driver TeleOp alone. Example: in the Meir Shalev Main Controller, WASD drives
+  (gamepad 1) and C (right trigger = R2 on gamepad 2) shoots.
+* **P** pause, **Tab** hide the side panels, **F5** reload OpModes after you edit them (no restart needed).
+* **Sensors: on** draws the distance sensor beams and the sensor markers.
+
+## Writing OpModes
+
+You can write OpModes in **Java** (your real TeamCode files) or in **Python**. Both kinds appear in the same lists.
+
+### Java (your team's real code)
+
+**Upload folder...** is the easiest way: pick your whole FTC project folder (the one you open in Android Studio),
+its `TeamCode` folder, or any folder of `.java` files. The simulator finds the code (`TeamCode/src/main/java`),
+copies every `.java` file into `opmodes/<project name>/`, compiles it, and selects your OpModes. Your project is
+never changed: the build goes to the simulator's own folder. The upload stays **linked**: edit your code in
+Android Studio, then press **Reload (F5)** and the simulator copies the latest version. Upload the same folder
+again any time; to remove it, delete `opmodes/<project name>`.
+
+**Upload files...** picks single `.java` files instead: the OpModes plus every class they use, such as a drive
+class or a constants class. They're copied into `opmodes`, compiled with `javac`, and the `@Autonomous` /
+`@TeleOp` classes are selected, ready for INIT. Keep your `package org.firstinspires.ftc.teamcode;` lines as they are. Every `.java` file
+in `opmodes` and its sub-folders is compiled together. Compile errors appear in the left panel, and a crash shows
+the exception and the line in your code where it happened. `System.out.println` prints to the console.
+
+What works: `LinearOpMode` and iterative `OpMode`, `@Autonomous(name, group, preselectTeleOp)`, `@TeleOp`,
+`@Disabled`, `hardwareMap.get(...)` / `hardwareMap.dcMotor.get(...)` / `getAll`, `DcMotor` / `DcMotorEx`
+(directions, run modes including RUN_TO_POSITION, encoders, `setVelocity`), `Servo`, `CRServo`, `IMU`
+(+ `RevHubOrientationOnRobot`), `DistanceSensor`, `NormalizedColorSensor` / `ColorSensor` / `RevColorSensorV3`,
+`TouchSensor`, `GoBildaPinpointDriver`, `VisionPortal` + `AprilTagProcessor` (ftcPose and robotPose), `Gamepad`
+(fields and `aWasPressed()`-style helpers), `Telemetry` (items, lines, log), `ElapsedTime`, `Range`,
+`LynxModule` bulk caching, and FTC Dashboard's `@Config` (ignored). Time inside the OpMode is simulation time.
+`opModeIsActive()`, `sleep()` and `idle()` advance one physics step, so results are repeatable.
+Not available: libraries outside the FTC SDK such as Road Runner, Pedro Pathing or FTC Dashboard's
+`FtcDashboard` class. Code that uses them fails to compile with a "package does not exist" error.
+The look-alike SDK classes are in `java_runtime/src`. The Java examples are `opmodes/java/ExampleRedAutoJava.java`
+and `ExampleTeleOpJava.java`.
+
+### Python
+
+Click **Upload files...** (top of the left panel) and pick one or more `.py` files. They're copied into the
+`opmodes` folder, loaded, and selected in the Autonomous / TeleOp lists, ready for INIT. If a file with the same name
+already exists you're asked before it is replaced. You can also upload helper files (for example a drive class)
+and import them from your OpModes with a normal `import`. You can also just put files in `opmodes` yourself and press F5. The API copies the Java FTC SDK names, so porting code is mostly a matter of syntax:
+
+```python
+from ftc import *
+
+@Autonomous(name="My Auto", preselectTeleOp="My TeleOp")
+class MyAuto(LinearOpMode):
+    def runOpMode(self):
+        fl = self.hardwareMap.get(DcMotor, "frontLeft")
+        fl.setDirection(DcMotorSimple.Direction.REVERSE)
+        dist = self.hardwareMap.get(DistanceSensor, "frontDistance")
+        self.waitForStart()
+        while self.opModeIsActive() and dist.getDistance(DistanceUnit.INCH) > 10:
+            fl.setPower(0.5)
+            ...
+            self.telemetry.addData("Distance", dist.getDistance(DistanceUnit.INCH))
+            self.telemetry.update()
+```
+
+Both `LinearOpMode` (`runOpMode`) and iterative `OpMode` (`init / init_loop / start / loop / stop`) are supported.
+Your code runs in lock-step with the physics (one loop iteration per 1/120 s of sim time), so results are
+repeatable, and pausing or speeding up the sim works with `sleep()` and `ElapsedTime`.
+
+Available devices (names come from your robot config):
+
+| Class | Notes |
+|---|---|
+| `DcMotor` / `DcMotorEx` | `setPower`, `setDirection`, `setMode` (RUN_WITHOUT/RUN_USING_ENCODER, RUN_TO_POSITION, STOP_AND_RESET_ENCODER), `setTargetPosition`, `isBusy`, `getCurrentPosition`, `setVelocity`, `getVelocity`, `setZeroPowerBehavior` |
+| `Servo`, `CRServo` | `setPosition` / `setPower`, `scaleRange`, `setDirection` |
+| `DistanceSensor` | `getDistance(DistanceUnit.X)`: a ray against walls, FLOWERS, HIVE legs, robots and balls (max 2 m) |
+| `ColorSensor` (REV V3) | `red() green() blue() alpha() getNormalizedColors() getDistance()`: sees balls and the floor tape |
+| `TouchSensor` | `isPressed()` |
+| `IMU` | `resetYaw()`, `getRobotYawPitchRollAngles().getYaw(AngleUnit.DEGREES)`, `getRobotAngularVelocity` |
+| `GoBildaPinpointDriver` | `update()`, `getPosition()` -> `Pose2D`, `setPosition(Pose2D)`, `resetPosAndIMU()` |
+| `WebcamName` + `VisionPortal` + `AprilTagProcessor` | `getDetections()` -> `id`, `ftcPose.range / bearing / elevation / x / y / z / yaw` for the AprilTags under the CELLS (IDs 30-45) |
+| `gamepad1` | All sticks, triggers and buttons, plus `aWasPressed()`, `dpadUpWasPressed()` and the other `...WasPressed()` / `...WasReleased()` helpers |
+
+**Mechanisms** are added in the editor:
+* **Intake:** while its motor power is > 0 it picks up balls in front of it, up to its capacity. Near a FLOWER base it pulls POLLEN out of the bottom. Negative power spits a ball out. Optional `assist_servos` (continuous servos with side wheels, like the StarterBot's corner wheels) make it `assist_reach` inches wider while they spin.
+* **Launcher:** a flywheel motor plus a feeder. With a normal servo feeder, moving it past 0.5 fires one stored ball. With a continuous servo feeder (a "windmill"), a ball is fed every "feed interval" seconds while it spins. Exit speed = flywheel speed / max x "exit speed". An optional hood servo sets the angle between the min and max pitch.
+
+The examples in `opmodes/` (Python, plus Java versions in `opmodes/java/`) show the whole flow. `Example Red Auto` uses the Pinpoint to drive under the red CELL, launches the 4 pre-loads (which tips the HIVE), and parks. `Example TeleOp` is a field-centric mecanum drive with the intake and launcher.
+
+## Field coordinates
+
+The units are inches, with the origin at the field center. +x points toward the blue alliance, +y away from the audience, and z is up.
+Heading 0 faces +x, and positive heading is counter-clockwise. The default starts are red (-63, 10, 0°) and blue (63, -10, 180°).
+
+## How the game is simulated (and what's approximate)
+
+* Points follow Table 10-2: LEAVE 3, PARK 5 (auto and teleop), HIVE TIP 20, an element left in the up CELL 2, Bottom NECTAR 5,
+  each element in an owned FLOWER 2, GARDEN 1, and the SWARM / POLLINATOR RP thresholds (16 pts, 4 and 7 tips).
+* The manual only says a HIVE tips when "enough" is launched into the upward CELL. Here it tips when the CELL holds
+  10 weight units (POLLEN = 1, NECTAR = 2; the 3 staged NECTAR = 6). You can change `HIVE_TIP_WEIGHT` in `sim/geometry.py`.
+  When it tips, whatever was in the CELL that went down falls out.
+* The FLOWER scoring volume runs from the middle ring (~4 in) to the top. Owner = the top-most NECTAR, bonus = the bottom-most NECTAR.
+* Positions not given in the manual text (the exact FLOWER spots, LOADING ZONE and GARDEN edges) were measured from the manual's
+  figures and are close, not CAD-exact. Ball physics is simplified: no spin, and collisions with the HIVE are approximate.
+  Penalties are not simulated.
+
+## Project layout
+
+```
+main.py              start the app
+ftc.py               "from ftc import *" for your OpModes
+opmodes/             your autonomous / TeleOp files (.py, and .java in any sub-folder)
+java_runtime/src/    FTC SDK look-alike Java classes your Java OpModes compile against
+robots/              robot config JSON files
+sim/                 game logic: geometry, physics, robot, FTC hardware API, OpMode runner, match/scoring,
+                     java_bridge.py (compiles and runs Java OpModes)
+app/                 3D view and UI (Ursina): scene, robot view + model import, editor, camera
+```

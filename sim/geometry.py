@@ -1,0 +1,106 @@
+"""BIOBUZZ field geometry, taken from the 2026-2027 Competition Manual (TU13), section 9.
+
+Coordinate system (FTC style, all lengths in INCHES):
+  * origin = center of the field, on the tiles
+  * +x  -> toward the BLUE alliance area (right side when looking from the audience)
+  * +y  -> away from the audience (toward the rear wall)
+  * +z  -> up
+  * heading 0 = facing +x, counter-clockwise positive (degrees in the UI, radians inside)
+Red alliance area is on the left (-x), blue on the right (+x).
+"""
+import math
+
+# ---------------------------------------------------------------- field
+FIELD_HALF = 72.0            # 144 in x 144 in inside the walls
+TILE = 24.0
+WALL_HEIGHT = 12.0           # perimeter wall height (approx.)
+WALL_THICKNESS = 1.0
+
+# ---------------------------------------------------------------- scoring elements
+POLLEN_R = 2.8 / 2           # yellow, 2.8 in balls
+NECTAR_R = 3.6 / 2           # red / blue, 3.6 in balls
+POLLEN, RED_NECTAR, BLUE_NECTAR = 0, 1, 2
+KIND_NAMES = {POLLEN: "pollen", RED_NECTAR: "red nectar", BLUE_NECTAR: "blue nectar"}
+KIND_RADIUS = {POLLEN: POLLEN_R, RED_NECTAR: NECTAR_R, BLUE_NECTAR: NECTAR_R}
+
+# ---------------------------------------------------------------- HIVE structure (9.6)
+FRAME_HALF_X = 49.46 / 2     # frame width (x)
+FRAME_HALF_Y = 38.95 / 2     # frame depth at its base (y)
+FRAME_LEG_X = FRAME_HALF_X - 0.5
+PIVOT_Z = 43.95              # pivot axis height above the tiles
+HIVE_X = {"red": -25.5 / 2, "blue": 25.5 / 2}   # hive center-to-center 25.5 in
+HIVE_TILT_DEG = 30.0         # each HIVE rests tilted +-30 deg
+HIVE_ARM_HALF = 42.91 / 2    # overall hive length 42.91 in
+CELL_LEN = 12.04             # cell length along the arm
+CELL_GAP_HALF = 18.84 / 2    # gap between the two cells
+CELL_WIDTH = 20.0            # cell opening 20 in wide ...
+CELL_HEIGHT = 14.0           # ... by 14 in tall
+CELL_AXIS_UP = 5.6           # cell axis sits this far above the pivot (fits "bottom of opening 53.5 in")
+# How heavy the upward cell must get before the hive tips (pollen = 1, nectar = 2).
+# The manual only says "enough" - tune it here.  3 staged nectar = 6.
+HIVE_TIP_WEIGHT = 10.0
+KIND_WEIGHT = {POLLEN: 1.0, RED_NECTAR: 2.0, BLUE_NECTAR: 2.0}
+HIVE_TIP_TIME = 0.6          # seconds the tipping animation takes
+
+# AprilTag ids under each cell (9.9). side +1 = rear (away from audience), -1 = audience side
+APRILTAG_IDS = {("red", +1): [30, 31, 32, 33], ("red", -1): [34, 35, 36, 37],
+                ("blue", -1): [38, 39, 40, 41], ("blue", +1): [42, 43, 44, 45]}
+APRILTAG_SIZE = 3.25
+
+# ---------------------------------------------------------------- FLOWERS (9.7)
+FLOWER_TOP_Z = 21.5          # top opening height
+FLOWER_OPEN_R = 2.0          # 4 in top opening
+FLOWER_TUBE_R = 2.4          # outside radius used for collisions
+FLOWER_MID_Z = 4.0           # middle ring: bottom of the scoring volume (retrieval opening 3.55 + ring)
+FLOWER_WALL_OFFSET = 3.2     # flower center distance from the wall
+_F = FIELD_HALF - FLOWER_WALL_OFFSET
+# four flowers on the walls, rotationally symmetric (Figure 9-2 / 10-2)
+FLOWERS = [(-24.0, _F), (_F, 24.0), (24.0, -_F), (-_F, -24.0)]
+
+# ---------------------------------------------------------------- zones (9.3)
+# rectangles as (xmin, xmax, ymin, ymax)
+LOADING_ZONE = {"red": (-72.0, -72.0 + 11.0, 24.0, 47.0),
+                "blue": (72.0 - 11.0, 72.0, -47.0, -24.0)}
+GARDEN = {"red": (-72.0, -72.0 + 23.0, -72.0, -70.0),
+          "blue": (72.0 - 23.0, 72.0, 70.0, 72.0)}
+# alliance area outside the field (for staging the 5 NECTAR)
+ALLIANCE_AREA = {"red": (-72.0 - 54.0, -72.0, -48.5, 48.5),
+                 "blue": (72.0, 72.0 + 54.0, -48.5, 48.5)}
+ALLIANCE_NECTAR_SPOT = {"red": (-78.0, 0.0), "blue": (78.0, 0.0)}
+
+# ---------------------------------------------------------------- match timing (10.4)
+AUTO_TIME = 30.0
+TRANSITION_TIME = 8.0
+TELEOP_TIME = 120.0
+ENDGAME_TIME = 60.0          # FLOWER scoring and all nectar open with 60 s left
+
+# ---------------------------------------------------------------- points (Table 10-2)
+PTS_LEAVE = 3
+PTS_PARK = 5
+PTS_TIP = 20
+PTS_CELL = 2
+PTS_BOTTOM_NECTAR = 5
+PTS_FLOWER_OWNED = 2
+PTS_GARDEN = 1
+
+# default start poses (touching the wall, own side, outside the loading zone)
+DEFAULT_START = {"red": (-72.0 + 9.0, 10.0, 0.0), "blue": (72.0 - 9.0, -10.0, 180.0)}
+
+
+def hive_leg_points(h):
+    """(x, y) of the four frame legs at height h (legs lean in to the pivot)."""
+    k = max(0.0, 1.0 - h / PIVOT_Z)
+    pts = []
+    for sx in (-1, 1):
+        for sy in (-1, 1):
+            pts.append((sx * FRAME_LEG_X, sy * FRAME_HALF_Y * k))
+    return pts
+
+
+def rect_contains(rect, x, y, margin=0.0):
+    x0, x1, y0, y1 = rect
+    return x0 - margin <= x <= x1 + margin and y0 - margin <= y <= y1 + margin
+
+
+def wrap_angle(a):
+    return (a + math.pi) % (2 * math.pi) - math.pi
