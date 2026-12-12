@@ -8,7 +8,7 @@ from . import geometry as G
 from .physics import (obb_circle_push, obb_corners, quad_overlaps_rect, ray_circle_2d, ray_obb_2d,
                       ray_sphere, rot, rot_x, sat, to_local)
 
-FREE, HELD, IN_CELL, IN_FLOWER, STAGED = 0, 1, 2, 3, 4
+FREE, HELD, IN_CELL, IN_FLOWER, STAGED, GONE = 0, 1, 2, 3, 4, 5   # GONE: removed from play (hidden)
 GRAVITY = 386.1  # in/s^2
 
 
@@ -150,14 +150,25 @@ class World:
         self.events = []
 
     def preload_robots(self):
-        """4 pre-load pollen per robot (10.3.1). Extra robots share the same rule."""
+        """4 pre-load pollen per robot (10.3.1). Extra robots share the same rule.
+        Balls the robots were holding are reused (or taken out of play), so a robot reset never leaves
+        its old balls hanging in the air where it used to be."""
+        held = [int(b) for b in np.nonzero(self.state == HELD)[0]]
+        spare = [b for b in held if self.kind[b] == G.POLLEN]
+        for b in held:
+            if self.kind[b] != G.POLLEN:
+                self.state[b] = GONE
         for r in self.robots:
             r.stored = []
             for _ in range(4):
-                b = self._new_ball(G.POLLEN)
+                b = spare.pop(0) if spare else self._new_ball(G.POLLEN)
                 self.state[b] = HELD
                 self.owner_robot[b] = r.id
                 r.stored.append(b)
+        for b in spare:
+            self.state[b] = GONE
+            self.pos[b] = (0.0, 0.0, -50.0)
+        self._sync_contained()
 
     def _new_ball(self, kind):
         self.kind = np.append(self.kind, kind)
@@ -617,16 +628,29 @@ class World:
         length = max(1e-6, math.hypot(bx - ax, by - ay))
         gap = 2 * rb + 0.3
         fit = max(1, int(length // gap))
-        layer, i = divmod(k, fit)
+        cap = max([int(c.get("capacity", 5)) for c in comps if c.get("type") == "intake"] or [5])
+        lanes = max(1, min(-(-cap // fit), int((2 * r.hw - 2) // gap)))     # side by side before stacking
+        lane_layer, i = divmod(k, fit)
+        layer, lane = divmod(lane_layer, lanes)
         t = min(1.0, (i + 0.5) * gap / length)
-        x = ax + (bx - ax) * t
-        y = ay + (by - ay) * t
-        lim = r.hl - rb - 0.3
-        x = max(-lim, min(lim, x))
-        z_hi = max(rb + 1.0, az - rb - 0.5)          # just under the launcher
-        z_lo = max(rb + 0.5, bz + rb * 0.5)          # just behind the intake
+        ux, uy = (bx - ax) / length, (by - ay) / length
+        off = (lane - (lanes - 1) / 2) * gap               # sideways, across the ramp
+        x = ax + (bx - ax) * t - uy * off
+        y = ay + (by - ay) * t + ux * off
+        lim, limy = r.hl - rb - 0.3, r.hw - rb - 0.3
+        x, y = max(-lim, min(lim, x)), max(-limy, min(limy, y))
+        z_lo, z_hi = self.storage_ramp_z(r, rb, az, bz)
         z = z_hi + (z_lo - z_hi) * t + layer * 2 * rb
         return (x, y, z)
+
+    @staticmethod
+    def storage_ramp_z(r, rb, launcher_z, intake_z):
+        """Height of the ball centers at the intake end and at the launcher end of the storage ramp.
+        Kept in the lower part of the robot, so a launcher mounted on top doesn't lift the balls up
+        into the air."""
+        z_lo = max(rb + 0.5, intake_z + rb * 0.5)
+        z_hi = max(z_lo, min(launcher_z - rb - 0.5, r.height * 0.5))
+        return z_lo, z_hi
 
     # ------------------------------------------------------------------ sensors
     def raycast(self, o, d, max_dist=400.0, ignore_robot=None, include_balls=True):

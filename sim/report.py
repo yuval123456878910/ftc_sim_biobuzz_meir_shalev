@@ -14,7 +14,7 @@ import os
 
 from . import geometry as G
 
-FREE, HELD, IN_CELL, IN_FLOWER, STAGED = 0, 1, 2, 3, 4
+FREE, HELD, IN_CELL, IN_FLOWER, STAGED, GONE = 0, 1, 2, 3, 4, 5
 GRAVITY = 386.1                   # in/s^2, same as the world
 FLIGHT_TIMEOUT = 6.0              # a shot is judged after this long in the air / rolling
 PATH_EVERY = 0.5                  # robot path sample period (s)

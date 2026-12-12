@@ -9,6 +9,7 @@ from ursina.shaders import lit_with_shadows_shader, unlit_shader
 
 from .model_loader import build_robot_model
 from .scene import BLUE, RED, V
+from sim import geometry as G
 
 LIT = lit_with_shadows_shader
 
@@ -115,6 +116,36 @@ class RobotView:
                 e = Entity(parent=self.root, model="cube", origin_z=-0.5, position=L(px, py, pz),
                            scale=Vec3(4, 4, 7), color=color.rgb(0.55, 0.15, 0.5), shader=LIT)
                 e.rotation = Vec3(-float(c.get("pitch", 45)), 90 - float(c.get("yaw", 0)), 0)
+        self._storage_tray()
+
+    def _storage_tray(self):
+        """A ramp under the stored balls (from the intake to the launcher), so held balls sit on something."""
+        from sim.world import World
+        r = self.robot
+        comps = r.cfg.get("components", [])
+        la = next((c for c in comps if c.get("type") == "launcher"), None)
+        it = next((c for c in comps if c.get("type") == "intake"), None)
+        if la is None or it is None:
+            return
+        rb = G.POLLEN_R
+        (ax, ay, az), (bx, by, bz) = la["pos"], it["pos"]
+        length = math.hypot(bx - ax, by - ay)
+        if length < 1:
+            return
+        z_lo, z_hi = World.storage_ramp_z(r, rb, az, bz)
+        lim = r.hl - 0.5
+        x0, y0 = max(-lim, min(lim, ax)), ay                         # launcher end (high)
+        x1, y1 = max(-lim, min(lim, bx)), by                         # intake end (low)
+        run = math.hypot(x1 - x0, y1 - y0)
+        if run < 1:
+            return
+        pitch = math.degrees(math.atan2(z_hi - z_lo, run))           # rises toward the launcher
+        yaw = math.degrees(math.atan2(y0 - y1, x0 - x1))
+        width = min(2 * r.hw - 3, 4 * rb + 1.5)
+        e = Entity(parent=self.root, model="cube", origin_z=-0.5, position=L(x1, y1, z_lo - rb - 0.25),
+                   scale=Vec3(width, 0.4, math.hypot(run, z_hi - z_lo)), color=color.rgb(0.35, 0.37, 0.42),
+                   shader=LIT)
+        e.rotation = Vec3(-pitch, 90 - yaw, 0)
 
     def _build_markers(self):
         r = self.robot

@@ -704,6 +704,8 @@ class SimApp:
                 self.match.step(DT)
             if steps == max_steps:
                 self.acc = 0.0
+            if steps == 0:
+                self.world._sync_contained()     # held balls follow a dragged robot between physics steps
             # how fast the simulation really runs (simulated s per real s), for the "slow" warning
             self._rate_real += time.dt
             self._rate_sim += steps * DT / max(self.speed, 1e-6)
@@ -712,6 +714,8 @@ class SimApp:
                 self.sim_rate = self._rate_sim / self._rate_real
                 self.sim_cpu = self._rate_cpu / self._rate_real
                 self._rate_real = self._rate_sim = self._rate_cpu = 0.0
+        else:
+            self.world._sync_contained()         # paused / editor: keep held balls inside the robot
         # visuals
         self.field_view.sync()
         for v in self.robot_views:

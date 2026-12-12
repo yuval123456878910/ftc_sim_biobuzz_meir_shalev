@@ -166,7 +166,7 @@ class FieldView:
                 e.color = YELLOW if k == G.POLLEN else (RED if k == G.RED_NECTAR else BLUE)
             x, y, z = w.pos[b]
             e.position = V(x, y, z)
-            e.visible = True
+            e.visible = int(w.state[b]) != 5          # 5 = GONE (taken out of play)
 
     def sync(self):
         for al, h in self.world.hives.items():
