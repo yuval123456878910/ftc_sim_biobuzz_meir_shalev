@@ -155,6 +155,19 @@
       "range": 144.0
     },
     {
+      "type": "camera",
+      "name": "Webcam 1",
+      "pos": [
+        8.5,
+        0.0,
+        8.0
+      ],
+      "yaw": 0.0,
+      "pitch": 15.0,
+      "fov": 70.0,
+      "range": 144.0
+    },
+    {
       "type": "intake",
       "name": "gecko_intake",
       "pos": [
