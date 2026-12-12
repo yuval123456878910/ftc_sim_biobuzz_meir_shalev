@@ -12,7 +12,7 @@ pip install -r requirements.txt
 python main.py
 ```
 
-On Windows you can also double-click `run.bat`. To start with your own robot: `python main.py robots\my_robot.json`.
+On Windows you can also double-click `run.bat`. It starts with the team robot (`robots\meir_shalev.json`). To start with another robot: `python main.py robots\my_robot.json` (e.g. `robots\default_robot.json`).
 
 Java OpModes also need a Java JDK (17 or newer). The simulator finds it through JAVA_HOME or PATH, in the usual
 install folders, or Android Studio's built-in JDK, so if you already program your robot in Android Studio there

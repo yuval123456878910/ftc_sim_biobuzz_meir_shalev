@@ -1,6 +1,6 @@
 """FTC BIOBUZZ 3D simulator.
 
-    python main.py                       # default robot
+    python main.py                       # the team robot (robots/meir_shalev.json)
     python main.py robots/my_robot.json  # your own robot config
 """
 import os
@@ -16,6 +16,10 @@ ursina_app = Ursina(title="FTC BIOBUZZ Simulator", borderless=False, development
 
 from app.simulator_app import SimApp  # noqa: E402
 
-config = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, "robots", "default_robot.json")
+# start with the team robot; fall back to the generic one if that file is missing
+STARTUP_ROBOT = os.path.join(ROOT, "robots", "meir_shalev.json")
+if not os.path.isfile(STARTUP_ROBOT):
+    STARTUP_ROBOT = os.path.join(ROOT, "robots", "default_robot.json")
+config = sys.argv[1] if len(sys.argv) > 1 else STARTUP_ROBOT
 sim = SimApp(ROOT, os.path.abspath(config))
 ursina_app.run()
