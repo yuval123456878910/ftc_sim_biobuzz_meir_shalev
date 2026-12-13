@@ -151,8 +151,9 @@ class SimApp:
         self.rp_speed = Cycle(g, bx + 0.24, by, 0.1, ["0.1x", "0.25x", "0.5x", "1x", "2x", "4x"], "1x",
                               lambda v: None, prefix="Speed ")
         self.rp_time = label(g, "", bx + 0.35, by - 0.006, 0.68, color.rgb(1, 0.9, 0.5))
-        button(g, "Save", bx + 0.555, by, 0.065, on_click=self.save_replay, col=BTN_ON)
-        button(g, "Open", bx + 0.625, by, 0.065, on_click=self.open_replay)
+        button(g, "Save", bx + 0.52, by, 0.065, on_click=self.save_replay, col=BTN_ON)
+        button(g, "Open", bx + 0.59, by, 0.065, on_click=self.open_replay)
+        button(g, "MP4", bx + 0.66, by, 0.065, on_click=self.export_mp4, col=BTN_ON)
         button(g, "Exit replay", bx + 0.73, by, 0.105, on_click=self.toggle_replay, col=BTN_STOP)
         self.rp_slider = g.add(Slider(0, 1, default=0, dynamic=True, parent=camera.ui, x=bx + 0.02,
                                       y=by - 0.055, scale=(1.62, 0.9)))
@@ -584,8 +585,22 @@ class SimApp:
         e = mouse.hovered_entity
         return e is not None and e.has_ancestor(camera.ui)
 
+    def toggle_panels(self):
+        """Tab: hide / show the side panels (also for a clean replay or MP4)."""
+        self.panels_hidden = not getattr(self, "panels_hidden", False)
+        self.left.show(not self.panels_hidden)
+        self.right.show(not self.panels_hidden and not self.tuner)
+        for b in self.auto_btns + self.tele_btns:
+            b.enabled = self.mode == "sandbox" and not self.panels_hidden
+        for b in self.match_btns:
+            b.enabled = self.mode == "match" and not self.panels_hidden
+
     def on_input(self, key):
         if self.typing():
+            return
+        if self.rp and self.rp.get("export"):
+            if key == "escape":
+                self._export_end(ok=False)
             return
         if self.rp:
             if key == "space":
@@ -598,6 +613,8 @@ class SimApp:
                 self.replay_seek(0.0, absolute=True)
             elif key == "escape":
                 self.toggle_replay()
+            elif key == "tab":
+                self.toggle_panels()
             elif key in ("scroll up", "scroll down") and not self.over_ui():
                 self.cam.zoom(1 if key == "scroll up" else -1)
             elif key in ("1", "2", "3", "4", "5"):
@@ -627,13 +644,7 @@ class SimApp:
         elif key == "p" and self.mode != "editor":
             self.toggle_pause()
         elif key == "tab" and self.mode != "editor":
-            self.panels_hidden = not getattr(self, "panels_hidden", False)
-            self.left.show(not self.panels_hidden)
-            self.right.show(not self.panels_hidden and not self.tuner)
-            for b in self.auto_btns + self.tele_btns:
-                b.enabled = self.mode == "sandbox" and not self.panels_hidden
-            for b in self.match_btns:
-                b.enabled = self.mode == "match" and not self.panels_hidden
+            self.toggle_panels()
         elif key == "f5":
             self.load_opmodes()
         elif key == "f2":
@@ -1003,6 +1014,8 @@ class SimApp:
                     "(the live simulation waits)", seconds=10)
 
     def _close_replay(self):
+        if self.rp.get("export"):
+            self._export_end(ok=False)
         for v in self.rp.get("views") or []:
             v.destroy()
         self.rp = None
@@ -1098,9 +1111,106 @@ class SimApp:
             self.rp["t"] = t
             self._rp_show(move_slider=False)
 
+    # ------------------------------------------------------------ MP4 export
+    def export_mp4(self):
+        if not self.rp or self.rp.get("export"):
+            return
+        try:
+            import imageio_ffmpeg
+        except ImportError:
+            self.status("MP4 export needs the imageio-ffmpeg package: start the simulator with run.bat / run.sh "
+                        "once (it installs it), or run: pip install imageio-ffmpeg", error=True, seconds=12)
+            return
+        from . import dialogs
+        folder = os.path.join(self.root_dir, "reports")
+        os.makedirs(folder, exist_ok=True)
+        path = dialogs.save_file("Export replay as MP4", os.path.join(folder, "replay_" + time_mod.strftime(
+            "%Y%m%d_%H%M%S") + ".mp4"), ext=".mp4", filetypes=(("MP4 video", "*.mp4"),))
+        if not path:
+            return
+        rec = self._rec()
+        speed = float(self.rp_speed.value.rstrip("x"))
+        fps = 30.0
+        t0, t1 = rec.times[0], rec.times[-1]
+        n = int((t1 - t0) / speed * fps) + 1
+        self.rp["playing"] = False
+        self.rp["export"] = {"path": path, "fps": fps, "speed": speed, "t0": t0, "n": n, "i": 0,
+                             "lag": [], "step": 0, "writer": None, "size": None, "title": window.title,
+                             "ffmpeg": imageio_ffmpeg}
+        self.replay_bar.show(False)
+        self.status_label.enabled = False
+
+    def _export_step(self):
+        """One picture per rendered frame. A frame set up now is on screen 2 frames later, so each
+        grab takes the frame shown 2 steps before."""
+        ex = self.rp["export"]
+        step = ex["step"]
+        if ex["lag"] and ex["lag"][0] <= step - 2:
+            ex["lag"].pop(0)
+            self._export_grab(ex)
+        if ex["i"] < ex["n"]:
+            self.rp["t"] = ex["t0"] + ex["i"] * ex["speed"] / ex["fps"]
+            self._rp_show()
+            ex["lag"].append(step)
+            ex["i"] += 1
+            window.title = f"Exporting MP4... {100 * ex['i'] / ex['n']:.0f}%   (Esc cancels)"
+        elif not ex["lag"]:
+            self._export_end(ok=True)
+            return
+        ex["step"] = step + 1
+
+    def _export_grab(self, ex):
+        import builtins
+        import numpy as np
+        tex = builtins.base.win.getScreenshot()
+        if tex is None:
+            return
+        w, h = tex.getXSize(), tex.getYSize()
+        img = np.frombuffer(bytes(tex.getRamImageAs("RGB")), dtype=np.uint8).reshape(h, w, 3)[::-1]
+        if ex["writer"] is None:
+            ex["size"] = (w - w % 2, h - h % 2)
+            ex["writer"] = ex["ffmpeg"].write_frames(ex["path"], ex["size"], fps=ex["fps"], codec="libx264",
+                                                    quality=8, macro_block_size=2)
+            ex["writer"].send(None)
+        W, H = ex["size"]
+        if (w, h) != (W, H):                           # window resized mid-export: crop / pad
+            out = np.zeros((H, W, 3), dtype=np.uint8)
+            out[:min(h, H), :min(w, W)] = img[:H, :W]
+            img = out
+        ex["writer"].send(np.ascontiguousarray(img[:H, :W]).tobytes())
+
+    def _export_end(self, ok):
+        ex = self.rp.pop("export")
+        window.title = ex["title"]
+        self.replay_bar.show(True)
+        self.status_label.enabled = True
+        if ex["writer"] is not None:
+            try:
+                ex["writer"].close()
+            except Exception:
+                ok = False
+        if ok and os.path.exists(ex["path"]):
+            mb = os.path.getsize(ex["path"]) / 1e6
+            self.status(f"Video saved: {ex['path']}  ({mb:.1f} MB)", seconds=12)
+        else:
+            try:
+                os.remove(ex["path"])
+            except OSError:
+                pass
+            self.status("MP4 export cancelled")
+        self._rp_show()
+
     def replay_frame(self):
         rp = self.rp
         rec = self._rec()
+        if rp.get("export"):
+            try:
+                self._export_step()
+            except Exception as ex:
+                self.rp["export"]["writer"] = None
+                self._export_end(ok=False)
+                self.status(f"MP4 export failed: {ex}", error=True, seconds=12)
+            return
         if rp["playing"]:
             rp["t"] += time.dt * float(self.rp_speed.value.rstrip("x"))
             if rp["t"] >= rec.times[-1]:

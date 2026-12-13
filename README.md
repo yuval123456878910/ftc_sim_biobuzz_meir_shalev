@@ -199,6 +199,12 @@ even on another computer or with a different robot loaded: the file carries the 
 configs) along with the robots' moves, the balls, the HIVEs, the score, the telemetry and the events. Replay files
 hold only numbers and text, so opening one someone sent you is safe.
 
+**MP4:** the **MP4** button in the replay bar turns the replay into a video (`reports/replay_<time>.mp4`,
+30 fps, the size of the window). It plays the replay picture by picture, so no frames are dropped even on a slow
+computer; set **Speed** first (2x makes a shorter video, 0.25x a slow-motion one), place the camera, and press
+**Tab** to hide the side panels for a field-only video. **Esc** cancels. It uses the `imageio-ffmpeg` package,
+which `run.bat` / `run.sh` install by themselves (one ~30 MB download).
+
 ## Shot tuner
 
 Press **Shot tuner** at the top. It checks every flywheel speed from where your robot stands, with the same
