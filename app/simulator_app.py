@@ -15,6 +15,7 @@ from sim.hardware import Gamepad
 from sim.code_import import _java_files as _java_names, import_folder, link_name, linked_source, resync_linked
 from sim.match import Match
 from sim import shot_tuner
+from sim import overlay_data
 from sim.replay import EXT as REPLAY_EXT, ReplayRecorder
 from sim.report import Recorder
 from sim.java_bridge import load_java_opmodes, make_runner
@@ -23,6 +24,7 @@ from sim.physics import to_local
 from sim.robot import Robot, load_config
 from sim.world import FREE, STAGED, World
 
+from .overlay import Overlay
 from .camera_ctl import OrbitCamera, ground_point
 from .editor import Editor
 from .robot_view import RobotView
@@ -65,6 +67,8 @@ class SimApp:
         self.replay = ReplayRecorder()         # pictures of the run, for the Replay player
         self.rp = None                         # replay player state while replaying
         self.tuner = None                      # shot tuner state while its panel is open
+        self.ov = {"sensors": False, "trail": False, "ghost": "off", "frame": "A1 corner"}
+        self._extra = None                     # this frame's overlay data (computed at most once)
         cfg = load_config(config_path)
         self.robot = Robot(cfg, cfg.get("alliance", "red"))
         self.world.add_robot(self.robot)
@@ -74,6 +78,7 @@ class SimApp:
 
         self.field_view = FieldView(self.world)
         self.robot_views = [RobotView(self.robot)]
+        self.overlay = Overlay()
         self.cam = OrbitCamera()
         self.gamepad1, self.gamepad2 = Gamepad(), Gamepad()
         self.keys_target = "GP1"            # which gamepad the keyboard stands in for: GP1, GP2 or Both
@@ -116,7 +121,8 @@ class SimApp:
         x += 0.105
         self.speed_cycle = Cycle(t, x, y, 0.1, [f"{s:g}x" for s in SPEEDS], "1x", self.set_speed, prefix="Speed ")
         x += 0.105
-        self.sensor_btn = button(t, "Sensors: off", x, y, 0.11, on_click=self.toggle_sensors)
+        self.sensor_btn = button(t, "Overlays", x, y, 0.11, on_click=self.toggle_overlay_menu)
+        self._build_overlay_menu(x, y - 0.035)
         x += 0.115
         self.cam_cycle = Cycle(t, x, y, 0.14, ["audience", "top", "red", "blue", "follow"], "audience",
                                self.set_camera, prefix="Cam: ")
@@ -524,13 +530,169 @@ class SimApp:
     def set_speed(self, v):
         self.speed = float(v.rstrip("x"))
 
-    def toggle_sensors(self):
-        self.show_sensors = not self.show_sensors
-        self.sensor_btn.text = "Sensors: " + ("on" if self.show_sensors else "off")
-        for v in self.robot_views:
-            v.set_markers_visible(self.show_sensors)
-            if not self.show_sensors:
-                v.sensor_beams(self.world, False)
+    # ================================================================== overlays
+    def _build_overlay_menu(self, x, y):
+        g = self.ov_group = Group()
+        w = 0.36
+        panel(g, x, y, w, 0.27)
+        x += 0.012
+        y -= 0.012
+        label(g, "OVERLAYS", x, y, 0.85, color.rgb(1, 0.85, 0.3))
+        button(g, "x", x + w - 0.052, y + 0.002, 0.03, 0.028, on_click=self.toggle_overlay_menu, col=BTN_STOP)
+        y -= 0.035
+        rows = (("sensors", "Sensors & cameras: ", ["off", "on"]),
+                ("trail", "Path trail: ", ["off", "on"]),
+                ("ghost", "Ghost (code's position): ", ["off", "telemetry", "odometry"]),
+                ("frame", "Telemetry X/Y from: ", list(overlay_data.FRAMES)))
+        self.ov_cycles = {}
+        for key, prefix, opts in rows:
+            cur = self.ov[key] if isinstance(self.ov[key], str) else ("on" if self.ov[key] else "off")
+            self.ov_cycles[key] = Cycle(g, x, y, w - 0.024, opts, cur,
+                                        lambda v, key=key: self.set_overlay(key, v), prefix=prefix)
+            y -= 0.036
+        self.ov_info = label(g, "", x, y - 0.004, 0.6, color.rgb(0.8, 0.9, 1))
+        y -= 0.05
+        button(g, "Clear trail", x, y, 0.12, 0.03, on_click=self.clear_trail)
+        g.show(False)
+
+    def toggle_overlay_menu(self):
+        on = not self.ov_group.items[0].enabled
+        self.ov_group.show(on)
+        self.sensor_btn.color = BTN_ON if on or self._overlays_on() else BTN
+        if on:
+            self._ov_info()
+
+    def _overlays_on(self):
+        return self.ov["sensors"] or self.ov["trail"] or self.ov["ghost"] != "off"
+
+    def set_overlay(self, key, v):
+        self.ov[key] = (v == "on") if key in ("sensors", "trail") else v
+        if key == "sensors":
+            self.show_sensors = self.ov["sensors"]
+            for rv in self.robot_views:
+                rv.set_markers_visible(self.show_sensors or self.mode == "editor")
+        self.sensor_btn.color = BTN_ON
+        self._ov_info()
+        if self.rp:
+            self._rp_show()
+
+    def clear_trail(self):
+        self.overlay.clear_trail()
+        self.overlay.hide_trail()
+
+    def overlay_extra(self):
+        """Overlay data for this frame (recorded into the replay too); computed at most once a frame."""
+        if self._extra is None:
+            r = self.robot
+            lines, labels = overlay_data.sensor_data(self.world, r)
+            ex = {"rid": r.id, "lines": lines, "labels": labels, "gt": None, "go": None}
+            if self.runner:
+                p = overlay_data.parse_pose(self.runner.telemetry.lines)
+                if p:
+                    ex["gt"] = [round(p["x"], 2), round(p["y"], 2),
+                                None if p["h"] is None else round(p["h"], 4), p["from"]]
+                    self._gt_last = (ex["gt"], self.world.time)
+                elif getattr(self, "_gt_last", None):          # keep the last position it reported
+                    ex["gt"] = self._gt_last[0]
+                    ex["gt_age"] = round(self.world.time - self._gt_last[1], 1)
+            if any(c["type"] == "odometry" for c in r.components):
+                ex["go"] = [round(v, 3) for v in r.odo]
+            self._extra = ex
+        return self._extra
+
+    def _ghost_pose(self, ex):
+        """(pose dict in the code's frame, frame name, source text) for the chosen ghost source."""
+        src = self.ov["ghost"]
+        if not ex or src == "off":
+            return None, None, ""
+        if src == "telemetry" and ex.get("gt"):
+            x, y, h, frm = ex["gt"]
+            age = ex.get("gt_age")
+            src = f"telemetry '{frm}'" + (f", last said {age:.1f} s ago" if age else "")
+            return {"x": x, "y": y, "h": h}, self.ov["frame"], src
+        if src == "odometry" and ex.get("go"):
+            x, y, h = ex["go"]
+            return {"x": x, "y": y, "h": h}, "field center", "odometry"
+        return None, None, ""
+
+    def _ghost_xy(self, ex):
+        pose, frame, _ = self._ghost_pose(ex)
+        return overlay_data.to_field(pose["x"], pose["y"], frame) if pose else None
+
+    def _ov_info(self):
+        if not self.ov_group.items[0].enabled:
+            return
+        src = self.ov["ghost"]
+        ex = self._extra or (self.overlay_extra() if not self.rp else None)
+        if src == "telemetry":
+            if ex and ex.get("gt"):
+                t = f"Reading '{ex['gt'][3]}' from telemetry"
+            else:
+                t = ("No position in the telemetry yet. The ghost reads lines like\n"
+                     "\"Robot X / Y ft: 1.6 / 2.7\" or \"Robot X ft\" + \"Robot Y ft\"")
+        elif src == "odometry":
+            t = "Odometry (Pinpoint) pose, field center frame" if ex and ex.get("go") is not None \
+                else "This robot has no odometry device"
+        else:
+            t = "Ghost off. Sensors: beams, camera views, tags seen"
+        self.ov_info.text = t
+
+    def draw_overlays_live(self):
+        ov = self.overlay
+        if self.mode == "editor" or not self._overlays_on():
+            ov.hide_sensors()
+            ov.ghost.enabled = False
+            ov.hide_trail()
+            return
+        ex = self.overlay_extra()
+        if self.ov["sensors"]:
+            ov.draw_sensors(ex["lines"], ex["labels"])
+        else:
+            ov.hide_sensors()
+        pose, frame, src = self._ghost_pose(ex)
+        r = self.robot
+        ov.draw_ghost(r, pose, frame, src, (r.x, r.y, r.th))
+        if self.ov["trail"]:
+            ov.draw_trail(ov.real_pts, ov.ghost_pts if self.ov["ghost"] != "off" else [], self._trail_col(r))
+        else:
+            ov.hide_trail()
+
+    @staticmethod
+    def _trail_col(r):
+        return color.rgba(1, 0.45, 0.45, 0.9) if r.alliance == "red" else color.rgba(0.45, 0.6, 1, 0.9)
+
+    def draw_overlays_replay(self, rec, idx):
+        """Replay: draw the recorded overlay data of frame idx (and the trail up to it)."""
+        ov = self.overlay
+        f = rec.frames[idx]
+        ex = f.extra
+        if not ex or not self._overlays_on():
+            ov.hide_sensors()
+            ov.ghost.enabled = False
+            ov.hide_trail()
+            return
+        views = self.rp.get("views") or self.robot_views
+        rv = next((v for v in views if v.robot.id == ex["rid"]), None)
+        robot = rv.robot if rv else self.robot
+        true = next(((x, y, th) for i, x, y, th in f.robots if i == ex["rid"]), (0.0, 0.0, 0.0))
+        if self.ov["sensors"]:
+            ov.draw_sensors(ex["lines"], ex["labels"])
+        else:
+            ov.hide_sensors()
+        pose, frame, src = self._ghost_pose(ex)
+        ov.draw_ghost(robot, pose, frame, src, true)
+        if self.ov["trail"]:
+            step = max(1, idx // 1500)
+            real, ghost = [], []
+            for k in range(0, idx + 1, step):
+                fk = rec.frames[k]
+                p = next(((x, y) for i, x, y, th in fk.robots if i == ex["rid"]), None)
+                if p:
+                    real.append(p)
+                ghost.append(self._ghost_xy(fk.extra) if self.ov["ghost"] != "off" else None)
+            ov.draw_trail(real, ghost, self._trail_col(robot))
+        else:
+            ov.hide_trail()
 
     def set_camera(self, v):
         if v == "follow":
@@ -800,7 +962,10 @@ class SimApp:
             if steps == max_steps:
                 self.acc = 0.0
             if steps:
-                self.replay.record(self.world)
+                self.replay.record(self.world, self.overlay_extra)
+                ex = self.overlay_extra()
+                gp = self._ghost_xy(ex)
+                self.overlay.add_trail((self.robot.x, self.robot.y), gp)
             if steps == 0:
                 self.world._sync_contained()     # held balls follow a dragged robot between physics steps
             # how fast the simulation really runs (simulated s per real s), for the "slow" warning
@@ -818,8 +983,8 @@ class SimApp:
         for v in self.robot_views:
             lbl = "dummy" if v.robot.dummy else ""
             v.sync(lbl)
-            if self.show_sensors and self.mode != "editor":
-                v.sensor_beams(self.world, True)
+        self.draw_overlays_live()
+        self._extra = None
         self.hud_timer -= time.dt
         if self.hud_timer <= 0:
             self.hud_timer = 0.1
@@ -830,6 +995,7 @@ class SimApp:
                                "telemetry": self.telemetry_text.text, "events": self.events_text.text}
             if self.tuner:
                 self.tuner_tick()
+            self._ov_info()
 
     # ================================================================== shot tuner
     def _launcher(self):
@@ -1221,8 +1387,10 @@ class SimApp:
 
     def _rp_show(self, move_slider=True):
         rec = self._rec()
-        f = rec.frames[rec.index_at(self.rp["t"])]
+        idx = rec.index_at(self.rp["t"])
+        f = rec.frames[idx]
         self.field_view.show_frame(f)
+        self.draw_overlays_replay(rec, idx)
         poses = {i: (x, y, th) for i, x, y, th in f.robots}
         for v in self.rp.get("views") or self.robot_views:
             p = poses.get(v.robot.id)
@@ -1245,9 +1413,11 @@ class SimApp:
 
     # ================================================================== reports
     def new_report(self):
-        """Start a fresh run report (and a fresh replay recording)."""
+        """Start a fresh run report (and a fresh replay recording and path trail)."""
         self.recorder.clear()
         self.replay.clear()
+        self.overlay.clear_trail()
+        self._gt_last = None
         self._rec_state = None
 
     def _report_info(self):

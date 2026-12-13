@@ -494,6 +494,46 @@ class AprilTagDetection:
         self.hamming = 0
 
 
+def camera_view(world, robot, c):
+    """What a camera sees: its position, view basis and the AprilTags in view (facing it, inside the field
+    of view and range, not blocked). Used by the vision API and by the sensor overlay."""
+    p, d = robot.comp_world(c)
+    fov = math.radians(float(c.get("fov", 70)))
+    vfov = fov * 0.75
+    rng_max = float(c.get("range", 144))
+    yaw = robot.th + math.radians(c.get("yaw", 0))
+    # camera basis: forward f, right rgt, up u
+    f = d
+    rgt = (math.sin(yaw), -math.cos(yaw), 0.0)
+    u = (f[1] * rgt[2] - f[2] * rgt[1], f[2] * rgt[0] - f[0] * rgt[2], f[0] * rgt[1] - f[1] * rgt[0])
+    u = tuple(-v for v in u) if u[2] < 0 else u
+    tags = []
+    for h in world.hives.values():
+        for tid, tp, tn in h.tag_poses():
+            v = (tp[0] - p[0], tp[1] - p[1], tp[2] - p[2])
+            dist = math.sqrt(sum(a * a for a in v))
+            if dist < 1e-6 or dist > rng_max:
+                continue
+            facing = -(v[0] * tn[0] + v[1] * tn[1] + v[2] * tn[2]) / dist
+            if facing < 0.25:          # tag must face the camera
+                continue
+            cy = sum(a * b for a, b in zip(v, f))
+            cx = sum(a * b for a, b in zip(v, rgt))
+            cz = sum(a * b for a, b in zip(v, u))
+            if cy <= 0:
+                continue
+            if abs(math.atan2(cx, cy)) > fov / 2 or abs(math.atan2(cz, cy)) > vfov / 2:
+                continue
+            # occlusion by robots / balls in between
+            hit = world.raycast(p, (v[0] / dist, v[1] / dist, v[2] / dist), dist - 0.5, ignore_robot=robot)
+            if hit is not None:
+                continue
+            tags.append({"id": tid, "pos": tp, "normal": tn, "dist": dist, "cx": cx, "cy": cy, "cz": cz,
+                         "bearing": math.degrees(math.atan2(-cx, cy)), "elev": math.degrees(math.atan2(cz, cy)),
+                         "tag_yaw": math.degrees(math.atan2(tn[0], tn[1]))})
+    return {"pos": p, "f": f, "r": rgt, "u": u, "fov": fov, "vfov": vfov, "range": rng_max, "tags": tags}
+
+
 class AprilTagProcessor:
     """Detections are computed from the camera component of the same VisionPortal."""
 
@@ -527,43 +567,9 @@ class AprilTagProcessor:
         c = robot.comp(cam._name)
         if c is None:
             return []
-        p, d = robot.comp_world(c)
-        fov = math.radians(float(c.get("fov", 70)))
-        vfov = fov * 0.75
-        rng_max = float(c.get("range", 144))
-        yaw = robot.th + math.radians(c.get("yaw", 0))
-        pitch = math.radians(c.get("pitch", 0))
-        # camera basis: forward f, right rgt, up u
-        f = d
-        rgt = (math.sin(yaw), -math.cos(yaw), 0.0)
-        u = (f[1] * rgt[2] - f[2] * rgt[1], f[2] * rgt[0] - f[0] * rgt[2], f[0] * rgt[1] - f[1] * rgt[0])
-        u = tuple(-v for v in u) if u[2] < 0 else u
-        out = []
-        for h in world.hives.values():
-            for tid, tp, tn in h.tag_poses():
-                v = (tp[0] - p[0], tp[1] - p[1], tp[2] - p[2])
-                dist = math.sqrt(sum(a * a for a in v))
-                if dist < 1e-6 or dist > rng_max:
-                    continue
-                facing = -(v[0] * tn[0] + v[1] * tn[1] + v[2] * tn[2]) / dist
-                if facing < 0.25:          # tag must face the camera
-                    continue
-                cy = sum(a * b for a, b in zip(v, f))
-                cx = sum(a * b for a, b in zip(v, rgt))
-                cz = sum(a * b for a, b in zip(v, u))
-                if cy <= 0:
-                    continue
-                if abs(math.atan2(cx, cy)) > fov / 2 or abs(math.atan2(cz, cy)) > vfov / 2:
-                    continue
-                # occlusion by robots / balls in between
-                hit = world.raycast(p, (v[0] / dist, v[1] / dist, v[2] / dist), dist - 0.5, ignore_robot=robot)
-                if hit is not None:
-                    continue
-                bearing = math.degrees(math.atan2(-cx, cy))
-                elev = math.degrees(math.atan2(cz, cy))
-                tag_yaw = math.degrees(math.atan2(tn[0], tn[1]))
-                out.append(AprilTagDetection(tid, AprilTagPoseFtc(cx, cy, cz, tag_yaw, 0.0, 0.0, dist, bearing, elev)))
-        return out
+        return [AprilTagDetection(v["id"], AprilTagPoseFtc(v["cx"], v["cy"], v["cz"], v["tag_yaw"], 0.0, 0.0,
+                                                           v["dist"], v["bearing"], v["elev"]))
+                for v in camera_view(world, robot, c)["tags"]]
 
     def getFreshDetections(self):
         return self.getDetections()

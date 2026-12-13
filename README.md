@@ -180,6 +180,25 @@ what the manual lists as STRATEGIC (ramming, 6+ balls, repeating it). Human play
 early) is enforced instead: the N key only enters NECTAR when it is allowed. In Sandbox the same checks
 run, but nothing is scored: the event says what it *would* cost. Test pinning with **+ Dummy robot**.
 
+## Overlays
+
+Press **Overlays** at the top. Everything here is also recorded into replays (and replay files), so you can
+switch it on while watching a replay.
+
+* **Sensors & cameras:** each distance sensor's beam to what it hits, with the distance (or "nothing in 78 in");
+  each camera's view (the Limelight too) as a pyramid, with a green line and frame around every AprilTag it can
+  see right now and its distance; touch sensors say when they are pressed. It is exactly what your code gets.
+* **Path trail:** a line where the robot really drove (and the ghost's path in white).
+* **Ghost (code's position):** a see-through robot where your code *thinks* the robot is, with how far off it is.
+  * *telemetry*: read from your telemetry. It understands lines like `Robot X / Y ft: 1.6 / 2.7`,
+    `Pose: 12, 30, 90`, or separate `Robot X ft` / `Robot Y ft` / `Robot Yaw rad` (or `Heading`) lines, in ft,
+    in, cm, mm or m, and rad or deg (it takes the units from the caption). If the code stops printing it, the
+    ghost stays at the last position, with how long ago it was said.
+  * *odometry*: the Pinpoint's pose (field center frame).
+  * **Telemetry X/Y from:** *A1 corner* = feet from the A (red) wall and the 1 (audience) wall, like the
+    `ArenaGrid` grid; *field center* = the FTC field frame (0, 0 in the middle, like AprilTag `robotPose`).
+  * Without a heading in the telemetry the ghost is a circle instead of a robot.
+
 ## Replay
 
 Every run is recorded (about 30 pictures per simulated second, the last 20 minutes): a match, or an OpMode from
@@ -253,7 +272,7 @@ Click **Report** in the top bar to save it. At the end of a match it is saved au
   Use **Both** to test a two-driver TeleOp alone. Example: in the Meir Shalev Main Controller, WASD drives
   (gamepad 1) and C (right trigger = R2 on gamepad 2) shoots.
 * **P** pause, **Tab** hide the side panels, **F5** reload OpModes after you edit them (no restart needed).
-* **Sensors: on** draws the distance sensor beams and the sensor markers.
+* **Overlays** opens the overlay menu (sensors, cameras, path trail, ghost robot); see [Overlays](#overlays).
 
 ## Writing OpModes
 

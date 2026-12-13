@@ -1,0 +1,161 @@
+"""Data for the 3D overlays: what the robot's sensors see (distance beams, camera views, AprilTags in
+view) and where the robot's code thinks the robot is (read from its telemetry or its odometry device).
+Pure Python, so the same numbers can be recorded into a replay and drawn later."""
+import math
+import re
+
+from . import geometry as G
+from .hardware import camera_view
+
+# colors used by the overlay (index -> name); the app maps them to real colors
+BEAM, BEAM_FAR, CAM, TAG, TOUCH = 0, 1, 2, 3, 4
+
+FRAMES = ("A1 corner", "field center")
+
+
+def _r(v):
+    return round(float(v), 1)
+
+
+def sensor_data(world, robot):
+    """Lines [ax, ay, az, bx, by, bz, color] and labels [x, y, z, text, color] for one robot's sensors."""
+    lines, labels = [], []
+
+    def line(a, b, col):
+        lines.append([_r(a[0]), _r(a[1]), _r(a[2]), _r(b[0]), _r(b[1]), _r(b[2]), col])
+
+    for c in robot.components:
+        t = c["type"]
+        if t == "distance":
+            p, d = robot.comp_world(c)
+            mx = float(c.get("max_range", 78.0))
+            dist = world.raycast(p, d, mx, ignore_robot=robot)
+            end = dist if dist is not None else mx
+            b = (p[0] + d[0] * end, p[1] + d[1] * end, p[2] + d[2] * end)
+            line(p, b, BEAM if dist is not None else BEAM_FAR)
+            if dist is not None:                                   # a small cross where it hits
+                for ax in ((1.2, 0, 0), (0, 1.2, 0), (0, 0, 1.2)):
+                    line((b[0] - ax[0], b[1] - ax[1], b[2] - ax[2]), (b[0] + ax[0], b[1] + ax[1], b[2] + ax[2]),
+                         BEAM)
+                txt = f"{c['name']}\n{dist:.1f} in ({dist * 2.54:.0f} cm)"
+            else:
+                txt = f"{c['name']}\nnothing in {mx:.0f} in"
+            labels.append([_r(b[0]), _r(b[1]), _r(b[2] + 3), txt, BEAM if dist is not None else BEAM_FAR])
+        elif t == "camera":
+            v = camera_view(world, robot, c)
+            p, f, rr, u = v["pos"], v["f"], v["r"], v["u"]
+            far = min(v["range"], 48.0)
+            th, tv = math.tan(v["fov"] / 2), math.tan(v["vfov"] / 2)
+            corners = []
+            for sx, sz in ((-1, -1), (1, -1), (1, 1), (-1, 1)):
+                corners.append(tuple(p[i] + far * (f[i] + sx * th * rr[i] + sz * tv * u[i]) for i in range(3)))
+            for k in range(4):
+                line(p, corners[k], CAM)
+                line(corners[k], corners[(k + 1) % 4], CAM)
+            seen = []
+            for tg in v["tags"]:
+                tp, tn = tg["pos"], tg["normal"]
+                line(p, tp, TAG)
+                h = G.APRILTAG_SIZE / 2 + 0.4                       # outline around the tag
+                side = (-tn[1], tn[0], 0.0)
+                up = (0.0, 0.0, 1.0)
+                q = [tuple(tp[i] + tn[i] * 0.3 + a * h * side[i] + b * h * up[i] for i in range(3))
+                     for a, b in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
+                for k in range(4):
+                    line(q[k], q[(k + 1) % 4], TAG)
+                labels.append([_r(tp[0]), _r(tp[1]), _r(tp[2] + 4), f"tag {tg['id']}\n{tg['dist'] / 12:.1f} ft", TAG])
+                seen.append(str(tg["id"]))
+            tip = tuple(p[i] + far * f[i] for i in range(3))
+            labels.append([_r(tip[0]), _r(tip[1]), _r(tip[2] + 2),
+                           f"{c['name']}: " + (("sees " + ", ".join(seen)) if seen else "no tags"),
+                           TAG if seen else CAM])
+        elif t == "touch":
+            p, d = robot.comp_world(c)
+            if world.raycast(p, d, 0.8, ignore_robot=robot) is not None:
+                labels.append([_r(p[0]), _r(p[1]), _r(p[2] + 3), f"{c['name']}: pressed", TOUCH])
+    return lines, labels
+
+
+# ---------------------------------------------------------------------------------------- code's pose
+_NUM = re.compile(r"[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?")
+_SKIP = re.compile(r"target|error|goal|tag|hive|distance|speed|vel|power|ticks|turn|offset|delta|cam|launch",
+                   re.I)
+_POSE_WORDS = re.compile(r"robot|pose|pos|position|odo|location|loc|where|field", re.I)
+
+
+def _unit(caption):
+    c = caption.lower()
+    if re.search(r"\b(ft|feet|foot)\b", c):
+        return 12.0, "ft"
+    if re.search(r"\bmm\b", c):
+        return 1 / 25.4, "mm"
+    if re.search(r"\bcm\b", c):
+        return 1 / 2.54, "cm"
+    if re.search(r"\b(m|meters?|metres?)\b", c):
+        return 39.37, "m"
+    return 1.0, "in"
+
+
+def _ang_unit(caption):
+    return 1.0 if re.search(r"\brad", caption, re.I) else math.pi / 180
+
+
+def parse_pose(lines):
+    """Find the robot's own position estimate in its telemetry. Understands lines like
+    'Robot X / Y ft: 1.60 / 2.70', 'Pose: 12.0, 30.5, 90' or separate 'Robot X ft' / 'Robot Y ft' /
+    'Robot Yaw rad' (or Heading) lines. Units come from the caption (ft, in, cm, mm, m; rad or deg).
+    Returns {"x", "y" (inches, in the code's frame), "h" (radians or None), "from"} or None."""
+    items = []
+    for ln in lines:
+        if ":" not in ln:
+            continue
+        cap, val = ln.split(":", 1)
+        nums = [float(v) for v in _NUM.findall(val)]
+        if nums:
+            items.append((cap.strip(), nums))
+    best = None
+    # one line with both x and y
+    for cap, nums in items:
+        if len(nums) >= 2 and re.search(r"\bx\b", cap, re.I) and re.search(r"\by\b", cap, re.I) \
+                and not _SKIP.search(cap):
+            k, _ = _unit(cap)
+            h = None
+            if len(nums) >= 3 and re.search(r"\b(h|heading|yaw|theta|angle)\b", cap, re.I):
+                h = nums[2] * _ang_unit(cap)
+            best = {"x": nums[0] * k, "y": nums[1] * k, "h": h, "from": cap}
+            break
+    if best is None:
+        for cap, nums in items:                                # 'Pose: x, y, h'
+            if len(nums) >= 2 and _POSE_WORDS.search(cap) and not _SKIP.search(cap) \
+                    and not re.search(r"\b(x|y)\b", cap, re.I):
+                k, _ = _unit(cap)
+                h = nums[2] * _ang_unit(cap) if len(nums) >= 3 else None
+                best = {"x": nums[0] * k, "y": nums[1] * k, "h": h, "from": cap}
+                break
+    if best is None:                                           # separate X and Y lines
+        def pick(axis):
+            cands = [(cap, nums) for cap, nums in items
+                     if re.search(rf"\b{axis}\b", cap, re.I) and not _SKIP.search(cap)
+                     and not re.search(r"\b(x|y)\b.*\b(x|y)\b", cap, re.I)]
+            cands.sort(key=lambda cn: 0 if _POSE_WORDS.search(cn[0]) else 1)
+            return cands[0] if cands else None
+        cx, cy = pick("x"), pick("y")
+        if cx and cy:
+            best = {"x": cx[1][0] * _unit(cx[0])[0], "y": cy[1][0] * _unit(cy[0])[0], "h": None,
+                    "from": f"{cx[0]} + {cy[0]}"}
+    if best is None:
+        return None
+    if best["h"] is None:
+        for cap, nums in items:
+            if re.search(r"\b(heading|yaw|theta|angle)\b", cap, re.I) and not _SKIP.search(cap):
+                best["h"] = nums[0] * _ang_unit(cap)
+                best["from"] += f" + {cap}"
+                break
+    return best
+
+
+def to_field(x, y, frame):
+    """Code-frame inches -> simulator field coordinates (center origin, +x toward the blue wall)."""
+    if frame == "A1 corner":          # x from the A (red) wall, y from the 1 (audience) wall
+        return x - G.FIELD_HALF, y - G.FIELD_HALF
+    return x, y

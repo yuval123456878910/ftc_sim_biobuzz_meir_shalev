@@ -14,11 +14,12 @@ MAX_SECONDS = 20 * 60        # keep the last 20 minutes
 
 
 class Frame:
-    __slots__ = ("t", "robots", "pos", "state", "kind", "hives", "hud")
+    __slots__ = ("t", "robots", "pos", "state", "kind", "hives", "hud", "extra")
 
-    def __init__(self, t, robots, pos, state, kind, hives, hud):
+    def __init__(self, t, robots, pos, state, kind, hives, hud, extra=None):
         self.t, self.robots, self.pos, self.state, self.kind, self.hives, self.hud = (
             t, robots, pos, state, kind, hives, hud)
+        self.extra = extra           # overlay data (sensor lines/labels, the code's pose), JSON-able
 
 
 class ReplayRecorder:
@@ -35,7 +36,7 @@ class ReplayRecorder:
     def duration(self):
         return (self.times[-1] - self.times[0]) if len(self.times) > 1 else 0.0
 
-    def record(self, world):
+    def record(self, world, extra_fn=None):
         t = world.time
         if self.times and t < self.times[-1] - 1e-9:
             self.clear()                                   # the clock went back: a new run
@@ -47,7 +48,8 @@ class ReplayRecorder:
         self.frames.append(Frame(
             t, [(r.id, float(r.x), float(r.y), float(r.th)) for r in world.robots],
             world.pos.astype(np.float32), world.state.astype(np.int8), self._kind,
-            {al: float(h.angle) for al, h in world.hives.items()}, dict(self.hud)))
+            {al: float(h.angle) for al, h in world.hives.items()}, dict(self.hud),
+            extra_fn() if extra_fn else None))
         self.times.append(t)
         if t - self.times[0] > MAX_SECONDS:
             drop = len(self.frames) // 10
@@ -87,7 +89,8 @@ class ReplayRecorder:
                 hud_ids[key] = len(hud_list)
                 hud_list.append(f.hud)
             hud_index[i] = hud_ids[key]
-        meta = {"format": FORMAT, "robots": robots_meta, "info": info or {}, "huds": hud_list}
+        meta = {"format": FORMAT, "robots": robots_meta, "info": info or {}, "huds": hud_list,
+                "extras": [f.extra for f in fr]}
         with open(path, "wb") as fh:
             np.savez_compressed(fh, times=np.array(self.times, dtype=np.float64), count=count, pos=pos,
                                 state=state, kind=kind, robots=robots, hives=hives, hud_index=hud_index,
@@ -103,12 +106,14 @@ class ReplayRecorder:
             times, count, pos, state, kind = z["times"], z["count"], z["pos"], z["state"], z["kind"]
             robots, hives, hud_index = z["robots"], z["hives"], z["hud_index"]
         huds = meta.get("huds", [])
+        extras = meta.pop("extras", None) or []
         rec = cls()
         for i in range(len(times)):
             n = int(count[i])
             rr = [(int(a[0]), float(a[1]), float(a[2]), float(a[3])) for a in robots[i] if not np.isnan(a[0])]
             hud = huds[int(hud_index[i])] if 0 <= int(hud_index[i]) < len(huds) else {}
             rec.frames.append(Frame(float(times[i]), rr, pos[i, :n], state[i, :n], kind[i, :n],
-                                    {"red": float(hives[i, 0]), "blue": float(hives[i, 1])}, hud))
+                                    {"red": float(hives[i, 0]), "blue": float(hives[i, 1])}, hud,
+                                    extras[i] if i < len(extras) else None))
             rec.times.append(float(times[i]))
         return rec, meta
