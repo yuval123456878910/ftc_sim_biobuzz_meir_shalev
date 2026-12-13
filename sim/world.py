@@ -152,6 +152,59 @@ class World:
         if self.referee:
             self.referee.reset()
 
+    def random_start(self, rng=None):
+        """Put every robot at a random legal start (manual G304): on its own ALLIANCE side,
+        its back flat against the perimeter wall and facing straight away from it, not in its LOADING ZONE, the GARDEN
+        or near a FLOWER, and not overlapping another robot. Returns True if all robots got a spot."""
+        rng = rng or random.Random()
+        F = G.FIELD_HALF
+        placed, ok_all = [], True
+
+        def box_hits_rect(corners, rect, margin):
+            x0, x1, y0, y1 = rect
+            rc = [(x0 - margin, y0 - margin), (x1 + margin, y0 - margin),
+                  (x1 + margin, y1 + margin), (x0 - margin, y1 + margin)]
+            return sat(corners, rc) is not None
+
+        for r in self.robots:
+            side = -1 if r.alliance == "red" else 1          # red half is x < 0
+            for _ in range(800):
+                wall = rng.choice(("alliance", "audience", "back"))
+                # back flat against the wall, facing straight away from it (square, like teams set up)
+                gap = r.hl + 0.05
+                if wall == "alliance":
+                    th = 0.0 if side < 0 else math.pi
+                    x, y = side * (F - gap), rng.uniform(-F + r.hw, F - r.hw)
+                else:
+                    sy = -1 if wall == "audience" else 1
+                    th = -sy * math.pi / 2
+                    x, y = side * rng.uniform(r.hw, F - r.hw), sy * (F - gap)
+                cs = obb_corners(x, y, th, r.hl, r.hw)
+                xs, ys = [c[0] for c in cs], [c[1] for c in cs]
+                if max(xs) > F or min(xs) < -F or max(ys) > F or min(ys) < -F:
+                    continue                                 # off the field (corner of two walls)
+                if (side < 0 and max(xs) > 0) or (side > 0 and min(xs) < 0):
+                    continue                                 # G304.A: fully on its own side
+                if box_hits_rect(cs, G.LOADING_ZONE[r.alliance], 0.5):
+                    continue                                 # G304.E: not in the LOADING ZONE
+                if any(box_hits_rect(cs, g, 1.0) for g in G.GARDEN.values()):
+                    continue                                 # keep off the GARDEN pollen
+                if any(obb_circle_push(x, y, th, r.hl, r.hw, f.x, f.y, G.FLOWER_TUBE_R + 4.0) for f in self.flowers):
+                    continue                                 # G304.D: not touching a FLOWER
+                if any(sat(cs, obb_corners(o.x, o.y, o.th, o.hl + 1, o.hw + 1)) for o in placed):
+                    continue                                 # not on top of another robot
+                break
+            else:
+                ok_all = False
+                continue
+            r.set_pose(x, y, th)
+            r.odo_origin = (r.x, r.y, r.th)
+            r.imu_offset = r.th                               # a real IMU reads 0 at power-up
+            r.left_wall_ever = False
+            placed.append(r)
+        self.preload_robots()
+        return ok_all
+
     def preload_robots(self):
         """4 pre-load pollen per robot (10.3.1). Extra robots share the same rule.
         Balls the robots were holding are reused (or taken out of play), so a robot reset never leaves

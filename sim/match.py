@@ -15,6 +15,7 @@ class Match:
         self.entered = {"red": 0, "blue": 0}
         self.enter_delay = {"red": 0.0, "blue": 0.0}
         self.auto_human_player = True
+        self.random_start = True     # START MATCH puts robots at a random legal start (G304)
         self.listeners = []          # callables(phase) when the phase changes
         world.on_tip = self._on_tip
         self.referee = Referee(world, self)        # calls fouls; points go to the other alliance
@@ -23,6 +24,8 @@ class Match:
     # ------------------------------------------------------------------ control
     def start(self):
         self.world.reset_field()
+        if self.random_start:
+            self.world.random_start()
         self.world.time = 0.0
         self.auto_snapshot = None
         self.final = None

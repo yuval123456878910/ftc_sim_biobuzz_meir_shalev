@@ -114,6 +114,14 @@ python main.py robots\meir_shalev.json
 |---|---|
 | **Sandbox** | Free play. INIT / START / STOP any autonomous or TeleOp whenever you like. Drag the robot or any ball with the left mouse button (mouse wheel while dragging = rotate the robot). An autonomous stops itself after 30 s, like the Driver Station timer. |
 | **Match** | One full match: AUTO 0:30, an 8 s transition, then TELEOP 2:00 (the last 60 s is the endgame). Pick your AUTO and TELEOP and press **START MATCH**. The field and robots reset, your auto runs, then your TeleOp is initialized and started for you. The score is live, and FINAL appears when the match ends. The human player enters NECTAR into your LOADING ZONE automatically each time your HIVE tips (switch to manual with the HP button, then press **N**). |
+
+**Random start (like a real match):** with **Start: random** (the default), START MATCH puts every robot at a random
+spot that follows rule G304: on its own ALLIANCE side (columns A-C for red, D-F for blue), touching the perimeter
+wall (alliance wall, audience wall or back wall) with its back flat against it and facing straight away from
+it, not in its LOADING ZONE, the GARDEN
+or near a FLOWER, and not overlapping another robot. The 4 pre-loads go with it, and the IMU reads 0 at that spot
+like a freshly powered robot. **New random start** moves the robots to a new spot right away, so you can try your
+autonomous from different places; **Start: fixed** goes back to each robot's normal start position.
 | **Robot Editor** | Four tabs on the left: **Robot** (size, drive type and speed, alliance, 3D model, start pose), **Motors**, **Servos** and **Components** (see *Motors, servos and components* below). **Load model...** imports your robot CAD (STL, OBJ, GLB/GLTF, PLY, 3MF). Then add sensors and mechanisms and **left-click on the robot** to place the selected one there. Fine-tune with the +/- buttons (hold Shift for bigger steps), the arrow keys / PageUp / PageDown, and `[` `]` to turn it. **Hardware names...** lists every name your code can pass to `hardwareMap.get(...)`. **Rename** changes a name everywhere in the robot config (drive motors, devices, and the mechanisms that use them). It then offers to replace the old name in your OpMode files under `opmodes/`. **Add a device** (Motor, Servo, CR servo, Distance, Color, Touch, IMU, Webcam, Pinpoint) asks for its name, like adding it in the Driver Station config; then go Back and left-click the robot to place it. **Add missing devices from my code** scans your OpModes for `hardwareMap.get(...)` names the robot doesn't have and lets you tick which ones to add (the type comes from the class in the call, e.g. `DcMotorEx` is a motor). Save writes the robot JSON. |
 
 **Drive direction:** `drive.mirrored_side` says which side's motors are mounted mirrored: `"left"` (the

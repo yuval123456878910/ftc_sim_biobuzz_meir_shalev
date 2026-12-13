@@ -159,6 +159,9 @@ class SimApp:
                            button(g, "ABORT", x + 0.2, y, 0.09, 0.04, on_click=self.abort_match, col=BTN_STOP),
                            button(g, "HP: auto", x + 0.295, y, 0.095, 0.04, on_click=self.toggle_hp)]
         self.hp_btn = self.match_btns[2]
+        y -= 0.047
+        self.start_btn = button(g, "Start: random", x, y, 0.19, 0.036, on_click=self.toggle_random_start)
+        button(g, "New random start", x + 0.2, y, 0.19, 0.036, on_click=self.shuffle_start)
         y -= 0.05
         self.runner_text = label(g, "", x, y, 0.72, color.rgb(0.6, 1, 0.6))
         y -= 0.035
@@ -438,6 +441,24 @@ class SimApp:
             self.stop_opmode()
         elif phase == "done":
             self.save_report(auto=True)
+
+    def toggle_random_start(self):
+        self.match.random_start = not self.match.random_start
+        self.start_btn.text = "Start: random" if self.match.random_start else "Start: fixed"
+        self.status("START MATCH puts the robots at a random spot on a wall of their side, facing the middle"
+                    if self.match.random_start else "START MATCH uses each robot's normal start position")
+
+    def shuffle_start(self):
+        """Move the robots to a new random legal start now (to try an autonomous from different spots)."""
+        if self.match.running:
+            self.status("Not during a match")
+            return
+        self.stop_opmode()
+        ok = self.world.random_start()
+        self.field_view.sync_balls(force=True)
+        r = self.robot
+        self.status(f"New start: ({r.x:.0f}, {r.y:.0f}) in, facing {math.degrees(r.th):.0f} deg"
+                    + ("" if ok else " - no free spot for some robots"))
 
     def toggle_hp(self):
         self.match.auto_human_player = not self.match.auto_human_player
