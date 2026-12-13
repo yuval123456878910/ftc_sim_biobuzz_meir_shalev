@@ -1,0 +1,143 @@
+# Dev log: BIOBUZZ FTC Simulator
+
+New features, newest last. Times are local and match the git history.
+
+## Before Dec 12, 17:08: the starting point (`start`)
+
+At this point the project was a 3D BIOBUZZ field in Python and Ursina, with:
+- a mecanum or tank robot with physics;
+- Java and Python OpModes, plus upload of team code;
+- a Robot Editor;
+- sensors: distance, color, touch, IMU, Pinpoint and webcam/AprilTags;
+- a simulated Limelight 3A;
+- balls, HIVEs and match scoring.
+
+---
+
+## Saturday, Dec 12
+
+### 1. Run reports, editor tabs, more realistic physics (19:53)
+- **Run reports.** The **Report** button saves `reports/*.md` and `.json`, and so does the end of a match. The Markdown is also copied to the clipboard, ready to paste into an AI chat.
+  - Every shot is judged against the HIVE cell opening: how far it missed (ft), short or long, left or right, high or low, and the aim error.
+  - The report also gives the launch speed and flywheel ticks/s that would have scored.
+- **Robot Editor tabs: Robot, Motors, Servos, Components.**
+  - Motors: type presets (goBILDA, REV), top RPM, ticks/rev, spin-up, reversed mounting, mirrored side, max power %.
+  - Servos: mounting, travel time, power.
+- **Physics:**
+  - Balls slow down from air drag.
+  - The flywheel loses speed with every shot (`shot_slowdown`, 15 % by default).
+  - Stored balls line up on a ramp inside the robot, from the intake to the launcher.
+- **Real-time sim.** The sim catches up on slow frames to keep real time, and shows "SLOW 0.7x" when the PC can't keep up.
+- **`.gitignore`** for Python caches, compiled Java, local links and reports.
+
+### 2. Fix: stored balls floating above the robot (19:59)
+- Resetting the robot reuses the balls it was holding instead of creating new ones.
+- Balls stay low in the robot, even when the launcher is mounted on top.
+- Held balls follow the robot while the sim is paused or in the editor.
+
+### 3. The simulator opens with the Meir Shalev robot (20:00)
+`main.py` and `run.bat` open `robots/meir_shalev.json` by default. If that file is missing, they open the default robot.
+
+### 4. Automatic referee (20:09)
+Calls the BIOBUZZ fouls the sim can detect (manual section 11.4):
+
+| Rule | Foul |
+|---|---|
+| G402 | AUTO interference |
+| G403 | Moving during the transition |
+| G407 | Holding more than 4 balls |
+| G408 | Opponent NECTAR |
+| G410 | NECTAR in a FLOWER too early |
+| G417 | Ramming the HIVE |
+| G421 | Pinning |
+
+A MINOR foul gives the other alliance 5 points and a MAJOR foul gives 20. Fouls appear in the events, the score (PENALTIES) and the run report. In Sandbox the same checks run, but nothing is scored.
+
+### 5. A–F / 1–6 tile labels around the field (21:06)
+The labels follow the manual's Figure 9-5: A1 is the red corner at the audience.
+
+### 6. "Webcam 1" on the Meir Shalev robot (21:11)
+The team's `Qr` OpMode needs a camera called "Webcam 1".
+
+### 7. Launcher matched to the team's `Aiming.java` (21:17–21:25)
+- Launch angle set to 55°.
+- Exit speed set to **793.8 in/s**, which is what `Aiming.java` gives at 2800 ticks/s.
+- Launch height set to **4.33 in** (`LAUNCH_HEIGHT` = 0.3608 ft).
+
+---
+
+## Sunday, Dec 13
+
+### 8. Self-installing launchers (15:12–15:26)
+- `run.bat` (Windows) and `run.sh` (Linux, macOS, Git Bash) download uv, a private Python 3.13 and all requirements into `.tools/` and `venv/` on the first run. **No Python install needed.**
+- They reinstall automatically when `requirements.txt` changes.
+- Report copying works on Linux and macOS too.
+
+### 9. Random legal start position (16:40)
+**START MATCH** can put each robot at a random spot that follows G304:
+- on its own side;
+- back against a wall, facing straight away from it;
+- not in its LOADING ZONE, the GARDEN or near a FLOWER;
+- not overlapping another robot.
+
+New buttons: **Start: random / fixed** and **New random start**.
+
+### 10. Replay and Shot tuner (17:06)
+- **Replay.** Every run is recorded: the last 20 minutes, at 30 frames per second of sim time.
+  - Play, slow down (0.1x–4x), step frame by frame and scrub, all without touching the live sim.
+  - **Save / Open** `.ftcreplay` files. They store the recorded robots' configs too.
+- **Shot tuner.** Finds the flywheel speeds that score from the robot's current spot, using the sim's physics, and fires test shots.
+  - It builds a distance → ticks/s table.
+  - The table is saved, copied, and given as a Java `SHOT_TABLE` array.
+
+### 11. MP4 export (17:15)
+The **MP4** button turns a replay into an H.264 video (30 fps, at the speed you choose). No frames are dropped. **Tab** hides the side panels for a field-only video.
+
+### 12. Overlays (18:25)
+The **Overlays** menu (it replaced "Sensors") can draw:
+- **Sensors:**
+  - distance beams with their readings;
+  - each camera's view, with the AprilTags it sees;
+  - touch presses.
+- **Path trail:** where the robot drove.
+- **Ghost robot:** where *the code thinks* the robot is.
+  - The pose comes from the telemetry or the Pinpoint.
+  - The label shows how far off the code is, in feet and degrees.
+  - Works in A1-corner or field-center coordinates.
+
+Overlays are recorded into replays and replay files.
+
+### 13. Real goBILDA camera models (evening)
+- **Camera Model** in Robot Editor → Components:
+
+  | Model | FPS | Shutter | Default exposure |
+  |---|---|---|---|
+  | goBILDA rolling 30fps (Sony IMX179) | 30 | rolling | 15 ms |
+  | goBILDA global 100fps | 100 | global | 4 ms |
+  | ideal | the old instant camera | none | none |
+
+- A real camera:
+  - gets a new picture only every 1/fps seconds;
+  - delivers it ~20–50 ms late (exposure plus AprilTag processing);
+  - **blurs** while the robot turns or drives, and a tag that's too smeared isn't detected;
+  - with a **rolling shutter**, gives a turning robot a shifted bearing and a skewed tag yaw.
+- Tested: the rolling camera starts losing tags at about 45°/s of turning. The global camera keeps them up to about 90°/s.
+- **Camera controls for Java code:** `ExposureControl`, `GainControl`, `FocusControl`, `WhiteBalanceControl`, `PtzControl` and `getFps()`.
+  - A manual exposure set by the code controls the blur.
+  - Because of this, `CameraTarget.java` and the "Main Controller" TeleOp compile in the sim again; before, they were skipped.
+- The overlay's camera label shows how old the frame is and how many tags blur hid.
+- **Meir Shalev robot:** Webcam 1 (goBILDA rolling 30fps) **replaces the Limelight**, in the same spot: back of the robot, 11 in up, tilted 15°.
+
+---
+
+## Team code (FTC-Meir-Shalev), written by the team
+
+- **Parking autonomous** ("Parking Red" / "Parking Blue"):
+  - During INIT, the wall distance sensors find the robot's X / Y (`WallPosition`).
+  - The robot drives to the nearest waypoint, then follows the safe chain F6 – F4 – F2 – B2 – B4 – B6 past the HIVEs. Blue parks at F2, red at B6.
+  - On gamepad 1, the dpad tells the code which way the robot faces, and X / B switch the alliance.
+  - If both sensors have no reading, the robot doesn't move.
+- **CameraTarget** replaces LimelightTarget. It reads the target AprilTag from the goBILDA USB camera ("Webcam 1") with VisionPortal.
+  - It sets a short exposure (6 ms) and high gain to cut motion blur.
+  - If a frame misses the tag, it keeps the last target for 1 s.
+- **"Main Controller" TeleOp** aims with the camera. The tag's distance goes into `Aiming` to pick the flywheel speed, and the robot turns toward the tag before feeding. Without a tag, it uses a fallback distance.
