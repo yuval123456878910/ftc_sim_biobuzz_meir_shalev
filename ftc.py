@@ -8,5 +8,5 @@ from sim.hardware import (AngleUnit, AprilTagDetection, AprilTagProcessor, Color
                           DcMotor, DcMotorEx, DcMotorSimple, DistanceSensor, DistanceUnit, ElapsedTime,
                           Gamepad, GoBildaPinpointDriver, HardwareMap, IMU, NormalizedColorSensor,
                           NormalizedRGBA, Pose2D, Range, RevColorSensorV3, RevHubOrientationOnRobot,
-                          Servo, Telemetry, TouchSensor, VisionPortal, WebcamName)
+                          Servo, Telemetry, TouchSensor, VisionPortal, WebcamName, ExposureControl)
 from sim.opmode import Autonomous, Disabled, LinearOpMode, OpMode, TeleOp  # noqa: F401

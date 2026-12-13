@@ -7,7 +7,7 @@ import numpy as np
 from ursina import color, held_keys, window
 
 from sim.physics import rot
-from sim.robot import (COMPONENT_DEFAULTS, COMPONENT_TYPES, DEVICE_LABELS, DEVICE_TYPES, add_device,
+from sim.robot import (CAMERA_MODELS, COMPONENT_DEFAULTS, COMPONENT_TYPES, DEVICE_LABELS, DEVICE_TYPES, add_device,
                        code_files_using, hardware_names, load_config, missing_devices,
                        normalize_component, rename_device, rename_in_code, save_config)
 
@@ -24,6 +24,7 @@ NUM_PARAMS = {  # key: (caption, step, fmt)
     "ticks_per_rev": ("Ticks / rev", 1, "{:.1f}"), "feed_interval": ("Feed interval (s)", 0.05, "{:.2f}"),
     "assist_reach": ("Side wheel reach (in)", 0.5, "{:.1f}"),
     "shot_slowdown": ("Flywheel drop/shot", 0.05, "{:.2f}"),
+    "fps": ("Frames/s (0 = ideal)", 5, "{:.0f}"), "exposure_ms": ("Exposure (ms)", 1, "{:.0f}"),
 }
 STR_PARAMS = {"motor": "Motor name", "feeder": "Feeder servo", "hood": "Hood servo"}
 TYPE_HELP = {
@@ -98,6 +99,13 @@ class Editor:
     def close(self):
         self.group.clear()
         self.app.robot_views[0].set_markers_visible(self.app.show_sensors)
+
+    def set_camera_model(self, c, name):
+        """Pick a real camera: sets its field of view, frame rate, exposure and shutter type."""
+        c["model"] = name
+        c.update(CAMERA_MODELS.get(name, {}))
+        self._apply(True)
+        self.build()
 
     def _apply(self, rebuild_body=True):
         """Push config changes into the simulated robot and redraw it."""
@@ -180,10 +188,23 @@ class Editor:
                 self.rows.append(NumberRow(g, cap, x, y, lambda key=key: c[key],
                                            lambda v, key=key: (c.__setitem__(key, v), self._apply(False)), 5, "{:.0f}", 0.4))
                 y -= 0.034
+            if c["type"] == "camera":
+                label(g, "Model", x, y - 0.006, 0.7)
+                Cycle(g, x + 0.17, y, 0.22, list(CAMERA_MODELS), c.get("model", "ideal"),
+                      lambda v, c=c: self.set_camera_model(c, v))
+                y -= 0.036
+                label(g, "Shutter", x, y - 0.006, 0.7)
+                Cycle(g, x + 0.17, y, 0.22, ["global", "rolling"], c.get("shutter", "global"),
+                      lambda v, c=c: (c.__setitem__("shutter", v), c.__setitem__("model", "custom"), self.build()))
+                y -= 0.036
             for key, (cap, step, fmt) in NUM_PARAMS.items():
                 if key in COMPONENT_DEFAULTS.get(c["type"], {}):
-                    self.rows.append(NumberRow(g, cap, x, y, lambda key=key: c[key],
-                                               lambda v, key=key: (c.__setitem__(key, v), self._apply(True)), step, fmt, 0.4))
+                    def setter(v, key=key, c=c):
+                        c[key] = max(0.0, v) if key in ("fps", "exposure_ms") else v
+                        if c["type"] == "camera" and key in ("fov", "fps", "exposure_ms"):
+                            c["model"] = "custom"
+                        self._apply(True)
+                    self.rows.append(NumberRow(g, cap, x, y, lambda key=key: c[key], setter, step, fmt, 0.4))
                     y -= 0.034
             for key, cap in STR_PARAMS.items():
                 if key in COMPONENT_DEFAULTS.get(c["type"], {}):

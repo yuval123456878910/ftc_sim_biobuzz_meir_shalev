@@ -53,6 +53,15 @@ def sensor_data(world, robot):
                 line(p, corners[k], CAM)
                 line(corners[k], corners[(k + 1) % 4], CAM)
             seen = []
+            note = ""
+            st = getattr(robot, "cam_frames", {}).get(c["name"])
+            if float(c.get("fps", 0) or 0) > 0 and st is not None:     # a real camera the code is using:
+                fr = st.get("out")                                      # show the frame the code got
+                v = dict(v, tags=fr["tags"] if fr else [])
+                if fr:
+                    note = f"\nframe {1000 * (world.time - fr['t']):.0f} ms old"
+                    if fr["lost"]:
+                        note += f", {fr['lost']} tag(s) lost to blur"
             for tg in v["tags"]:
                 tp, tn = tg["pos"], tg["normal"]
                 line(p, tp, TAG)
@@ -67,7 +76,7 @@ def sensor_data(world, robot):
                 seen.append(str(tg["id"]))
             tip = tuple(p[i] + far * f[i] for i in range(3))
             labels.append([_r(tip[0]), _r(tip[1]), _r(tip[2] + 2),
-                           f"{c['name']}: " + (("sees " + ", ".join(seen)) if seen else "no tags"),
+                           f"{c['name']}: " + (("sees " + ", ".join(seen)) if seen else "no tags") + note,
                            TAG if seen else CAM])
         elif t == "touch":
             p, d = robot.comp_world(c)

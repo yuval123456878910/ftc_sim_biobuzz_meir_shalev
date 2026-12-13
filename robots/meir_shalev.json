@@ -143,7 +143,7 @@
     },
     {
       "type": "camera",
-      "name": "limelight",
+      "name": "Webcam 1",
       "pos": [
         -8.5,
         0.0,
@@ -151,8 +151,12 @@
       ],
       "yaw": 180.0,
       "pitch": 15.0,
-      "fov": 54.5,
-      "range": 144.0
+      "fov": 70.0,
+      "range": 144.0,
+      "model": "goBILDA rolling 30fps",
+      "fps": 30.0,
+      "exposure_ms": 15.0,
+      "shutter": "rolling"
     },
     {
       "type": "intake",
@@ -193,5 +197,5 @@
       "shot_slowdown": 0.15
     }
   ],
-  "notes": "Made from the team's code (FTC-Meir-Shalev/TeamCode). Names and directions match controller/auto.java, auto/AutoDrive.java, sensors/WallDistance.java and shooting/aiming/LimelightTarget.java. Geometry is the goBILDA StarterBot. Measure and fix: Limelight and distance sensor positions."
+  "notes": "Made from the team's code (FTC-Meir-Shalev/TeamCode). Names and directions match controller/auto.java, auto/AutoDrive.java, sensors/WallDistance.java and shooting/aiming/LimelightTarget.java. Geometry is the goBILDA StarterBot. Measure and fix: camera (Webcam 1) and distance sensor positions."
 }

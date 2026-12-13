@@ -534,11 +534,93 @@ def camera_view(world, robot, c):
     return {"pos": p, "f": f, "r": rgt, "u": u, "fov": fov, "vfov": vfov, "range": rng_max, "tags": tags}
 
 
+CAM_W, CAM_H = 640, 480          # VisionPortal's usual stream size: sets how many pixels a blur covers
+CAM_PROCESS_S = 0.02             # AprilTag processing time on the Control Hub, per frame
+TAG_SIZE_IN = 3.25
+
+
+def _cam_capture(world, robot, c):
+    """Take one picture now: the ideal view, then motion blur (exposure) and rolling-shutter skew."""
+    v = camera_view(world, robot, c)
+    fps = float(c.get("fps", 0) or 0)
+    exp_ms = getattr(robot, "cam_exposure", {}).get(c["name"], c.get("exposure_ms", 0))   # code's manual exposure wins
+    exp = max(0.0, float(exp_ms or 0)) / 1000.0
+    readout = 0.9 / fps if c.get("shutter") == "rolling" and fps > 0 else 0.0
+    hfov = math.degrees(v["fov"])
+    vfov = math.degrees(v["vfov"])
+    px_deg = CAM_W / hfov
+    p = v["pos"]
+    tags, lost, worst = [], 0, 0.0
+    for t in v["tags"]:
+        rx, ry = t["pos"][0] - p[0], t["pos"][1] - p[1]
+        d2 = max(rx * rx + ry * ry, 1.0)
+        # how fast the tag slides across the picture (deg/s, left +): robot turning + driving past it
+        rate = math.degrees((rx * -robot.vy - ry * -robot.vx) / d2 - robot.w)
+        tag_px = math.degrees(TAG_SIZE_IN / t["dist"]) * px_deg
+        blur = abs(rate) * exp * px_deg
+        worst = max(worst, blur)
+        if blur > 1.5 + 0.15 * tag_px:      # too smeared for the AprilTag decoder
+            lost += 1
+            continue
+        t = dict(t)
+        t["blur_px"] = blur
+        if readout:
+            row = min(max(0.5 - t["elev"] / vfov, 0.0), 1.0)     # 0 = top row (read first)
+            t["bearing"] += rate * readout * (row - 0.5)        # rows read later saw the robot turned further
+            shear = rate * px_deg * readout * tag_px / CAM_H     # tag's bottom shifted vs. its top (px)
+            t["tag_yaw"] += math.degrees(math.atan2(shear, max(tag_px, 1.0)))
+            rh = math.hypot(t["cx"], t["cy"])
+            b = math.radians(t["bearing"])
+            t["cx"], t["cy"] = -rh * math.sin(b), rh * math.cos(b)
+        tags.append(t)
+    lag = exp / 2 + readout / 2 + CAM_PROCESS_S
+    return {"t": world.time, "ready": world.time + lag, "tags": tags, "lost": lost, "blur": worst,
+            "pose": (robot.x, robot.y, robot.th)}
+
+
+def _cam_update(world, robot, c, st):
+    now = world.time
+    period = 1.0 / float(c["fps"])
+    if now < st.get("last", -1.0):          # match restarted: forget old frames
+        st.clear()
+    st["last"] = now
+    if now >= st.get("next", -1.0):
+        st.setdefault("queue", []).append(_cam_capture(world, robot, c))
+        nxt = st.get("next", now) + period
+        st["next"] = nxt if nxt > now else now + period
+    q = st.get("queue", [])
+    while q and q[0]["ready"] <= now:
+        st["out"] = q.pop(0)
+
+
+def camera_frame(world, robot, c):
+    """What the robot code gets from this camera right now: the newest *processed* frame.
+    Ideal cameras (fps 0) see the field as it is this instant."""
+    if float(c.get("fps", 0) or 0) <= 0:
+        v = camera_view(world, robot, c)
+        return {"t": world.time, "tags": v["tags"], "lost": 0, "blur": 0.0, "pose": (robot.x, robot.y, robot.th)}
+    frames = robot.__dict__.setdefault("cam_frames", {})
+    st = frames.setdefault(c["name"], {})
+    _cam_update(world, robot, c, st)
+    return st.get("out") or {"t": world.time, "tags": [], "lost": 0, "blur": 0.0,
+                             "pose": (robot.x, robot.y, robot.th), "first": True}
+
+
+def camera_tick(world, robot):
+    """Every sim step: cameras the code is using keep streaming at their own frame rate."""
+    for name, st in list(robot.cam_frames.items()):
+        c = robot.comp(name)
+        if c is None or float(c.get("fps", 0) or 0) <= 0:
+            continue
+        _cam_update(world, robot, c, st)
+
+
 class AprilTagProcessor:
     """Detections are computed from the camera component of the same VisionPortal."""
 
     def __init__(self):
         self._camera = None
+        self.last_frame = None
 
     @staticmethod
     def easyCreateWithDefaults():
@@ -567,9 +649,15 @@ class AprilTagProcessor:
         c = robot.comp(cam._name)
         if c is None:
             return []
-        return [AprilTagDetection(v["id"], AprilTagPoseFtc(v["cx"], v["cy"], v["cz"], v["tag_yaw"], 0.0, 0.0,
+        fr = camera_frame(world, robot, c)
+        self.last_frame = fr
+        out = []
+        for v in fr["tags"]:
+            d = AprilTagDetection(v["id"], AprilTagPoseFtc(v["cx"], v["cy"], v["cz"], v["tag_yaw"], 0.0, 0.0,
                                                            v["dist"], v["bearing"], v["elev"]))
-                for v in camera_view(world, robot, c)["tags"]]
+            d.decisionMargin = max(5.0, 50.0 - 6.0 * v.get("blur_px", 0.0))
+            out.append(d)
+        return out
 
     def getFreshDetections(self):
         return self.getDetections()
@@ -608,8 +696,60 @@ class VisionPortal:
         def build(self):
             return VisionPortal(self._cam, self._procs)
 
+    def getCameraControl(self, kind=None):
+        """ExposureControl: setMode("Manual") + setExposure(ms) makes the simulated camera blur less."""
+        return ExposureControl(self.camera)
+
+    def getFps(self):
+        cam = self.camera
+        c = cam._robot.comp(cam._name) if cam is not None else None
+        fps = float(c.get("fps", 0) or 0) if c else 0.0
+        return fps if fps > 0 else 30.0
+
     def close(self):
         pass
+
+
+class ExposureControl:
+    class Mode:
+        Auto, Manual = "Auto", "Manual"
+
+    def __init__(self, camera):
+        self._cam = camera
+        self._mode = "Auto"
+        self._ms = 15.0
+
+    def _send(self):
+        exp = self._cam._robot.__dict__.setdefault("cam_exposure", {})
+        if self._mode == "Manual":
+            exp[self._cam._name] = self._ms
+        else:
+            exp.pop(self._cam._name, None)
+
+    def getMode(self):
+        return self._mode
+
+    def setMode(self, mode):
+        self._mode = "Manual" if str(mode).endswith("Manual") else "Auto"
+        self._send()
+        return True
+
+    def setExposure(self, duration, unit=None):
+        ms = float(duration)
+        u = str(unit or "MILLISECONDS").upper()
+        ms = ms / 1000.0 if "MICRO" in u else ms / 1e6 if "NANO" in u else ms * 1000.0 if u.endswith("SECONDS") and "MILLI" not in u else ms
+        self._ms = min(max(ms, 1.0), 204.0)
+        self._send()
+        return True
+
+    def getExposure(self, unit=None):
+        return self._ms
+
+    def setGain(self, g):
+        return True
+
+    def getMaxGain(self):
+        return 255
 
     def stopStreaming(self):
         pass

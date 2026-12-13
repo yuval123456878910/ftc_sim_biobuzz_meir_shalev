@@ -5,6 +5,7 @@ import random
 import numpy as np
 
 from . import geometry as G
+from .hardware import camera_tick
 from .physics import (obb_circle_push, obb_corners, quad_overlaps_rect, ray_circle_2d, ray_obb_2d,
                       ray_sphere, rot, rot_x, sat, to_local)
 
@@ -268,6 +269,8 @@ class World:
         self._robot_robot()
         for r in self.robots:
             self._mechanisms(r, dt)
+            if getattr(r, "cam_frames", None):
+                camera_tick(self, r)         # cameras the code opened keep taking frames
         self._hives(dt)
         self._balls(dt)
         self._sync_contained()

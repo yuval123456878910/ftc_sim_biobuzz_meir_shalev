@@ -128,6 +128,13 @@ autonomous from different places; **Start: fixed** goes back to each robot's nor
 default, so your code reverses the left motors), `"right"`, or `"none"`. Match what your code's
 `setDirection(REVERSE)` calls expect.
 
+**Real webcams:** in the Components tab, a camera's **Model** picks a real camera.
+- *goBILDA rolling 30fps* is the Rolling Shutter USB Camera (Sony IMX179).
+- *goBILDA global 100fps* is the Global Shutter USB Camera.
+- *ideal* keeps the old instant, blur-free camera.
+
+A real camera only gets a new picture every 1/fps seconds, and the code sees it ~20-50 ms late (exposure plus AprilTag processing). While the robot turns or drives past a tag, the picture blurs for the exposure time; a tag that is too smeared is not detected. A **rolling shutter** reads the rows top to bottom over ~0.9 of a frame, so a turning robot also gets a shifted bearing and a skewed tag yaw. Exposure comes from the robot config (**Exposure (ms)**) unless the code sets it with `portal.getCameraControl(ExposureControl.class)` (`setMode(Manual)` + `setExposure`). `GainControl`, `FocusControl`, `WhiteBalanceControl` and `PtzControl` are accepted but change nothing. With **Overlays → sensors** on, the camera label shows how old the frame is and how many tags blur hid. FOV for both presets is 70°; goBILDA doesn't list it for the rolling-shutter camera, so measure yours and set **FOV**.
+
 **Limelight 3A:** add a camera (Webcam) device with the Limelight's name; `hardwareMap.get(Limelight3A.class, name)`
 then returns a simulated Limelight. If the name is missing, or the device has another type (for example a distance sensor),
 `get` throws "Unable to find a hardware device..." and the OpMode stops with that error; `tryGet` returns `null`.

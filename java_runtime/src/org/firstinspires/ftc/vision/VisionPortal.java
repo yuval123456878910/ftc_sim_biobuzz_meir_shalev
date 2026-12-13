@@ -51,4 +51,6 @@ public abstract class VisionPortal {
     public abstract CameraName getActiveCamera();
     public abstract void setActiveCamera(org.firstinspires.ftc.robotcore.external.hardware.camera.WebcamName webcamName);
     public abstract void close();
+    /** ExposureControl, GainControl, FocusControl, WhiteBalanceControl or PtzControl (null for anything else). */
+    public abstract <T extends org.firstinspires.ftc.robotcore.external.hardware.camera.controls.CameraControl> T getCameraControl(Class<T> controlType);
 }

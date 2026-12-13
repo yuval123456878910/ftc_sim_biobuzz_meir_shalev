@@ -394,6 +394,18 @@ class JavaOpModeRunner:
             return ""
         if op == "A":
             return self._apriltags(a[0])
+        if op == "E":                              # ExposureControl: manual ms, or -1 = back to auto
+            ms = float(a[1])
+            exp = self.robot.__dict__.setdefault("cam_exposure", {})
+            if ms < 0:
+                exp.pop(a[0], None)
+            else:
+                exp[a[0]] = ms
+            return ""
+        if op == "F":
+            c = self.robot.comp(a[0])
+            fps = float(c.get("fps", 0) or 0) if c else 0.0
+            return repr(fps if fps > 0 else 30.0)
         if op == "Q":
             if not self.ctx.stop_requested:
                 self.ctx.stop_requested = True
@@ -444,7 +456,8 @@ class JavaOpModeRunner:
         proc._camera = cam
         dets = proc.getDetections()
         r = self.robot
-        recs = [f"{float(r.x)!r} {float(r.y)!r} {float(r.th)!r}"]
+        x, y, th = proc.last_frame["pose"] if proc.last_frame else (r.x, r.y, r.th)   # pose when the picture was taken
+        recs = [f"{float(x)!r} {float(y)!r} {float(th)!r}"]
         for det in dets:
             p = det.ftcPose
             recs.append(" ".join([str(det.id)] + [repr(float(v)) for v in (p.x, p.y, p.z, p.yaw, p.pitch, p.roll,

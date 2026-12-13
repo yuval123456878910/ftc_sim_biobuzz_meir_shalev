@@ -2,6 +2,7 @@ package ftcsim;
 
 import org.firstinspires.ftc.robotcore.external.hardware.camera.CameraName;
 import org.firstinspires.ftc.robotcore.external.hardware.camera.WebcamName;
+import org.firstinspires.ftc.robotcore.external.hardware.camera.controls.*;
 import org.firstinspires.ftc.robotcore.external.navigation.*;
 import org.firstinspires.ftc.vision.VisionPortal;
 import org.firstinspires.ftc.vision.VisionProcessor;
@@ -9,6 +10,7 @@ import org.firstinspires.ftc.vision.apriltag.*;
 import org.opencv.core.Point;
 
 import java.util.*;
+import java.util.concurrent.TimeUnit;
 
 public final class SimVision {
     public static class Portal extends VisionPortal {
@@ -31,10 +33,98 @@ public final class SimVision {
         public void resumeStreaming() { streaming = true; }
         public void stopLiveView() { }
         public void resumeLiveView() { }
-        public float getFps() { return 30f; }
+        public float getFps() {
+            String r = Bridge.call("F", cameraName());
+            return r.isEmpty() ? 30f : (float) Double.parseDouble(r);
+        }
+        final Exposure exposure = new Exposure(this);
+        final Gain gain = new Gain();
+        final Focus focus = new Focus();
+        final WhiteBalance whiteBalance = new WhiteBalance();
+        final Ptz ptz = new Ptz();
+        public <T extends CameraControl> T getCameraControl(Class<T> type) {
+            Object c = type == ExposureControl.class ? exposure : type == GainControl.class ? gain
+                    : type == FocusControl.class ? focus : type == WhiteBalanceControl.class ? whiteBalance
+                    : type == PtzControl.class ? ptz : null;
+            return c == null ? null : type.cast(c);
+        }
         public CameraName getActiveCamera() { return camera; }
         public void setActiveCamera(WebcamName w) { }
         public void close() { streaming = false; }
+    }
+
+    /** Manual exposure goes to the simulated camera: shorter = less blur while moving. Auto = the robot config's value. */
+    static class Exposure implements ExposureControl {
+        final Portal portal;
+        Mode mode = Mode.Auto;
+        long micros = 15000;
+        boolean aePriority = false;
+        Exposure(Portal p) { portal = p; }
+        void send() { Bridge.call("E", portal.cameraName(), mode == Mode.Manual ? Double.toString(micros / 1000.0) : "-1"); }
+        public Mode getMode() { return mode; }
+        public boolean setMode(Mode m) {
+            if (m != Mode.Auto && m != Mode.Manual && m != Mode.AperturePriority) return false;
+            mode = m;
+            send();
+            return true;
+        }
+        public boolean isModeSupported(Mode m) { return m == Mode.Auto || m == Mode.Manual || m == Mode.AperturePriority; }
+        public long getMinExposure(TimeUnit u) { return u.convert(1, TimeUnit.MILLISECONDS); }
+        public long getMaxExposure(TimeUnit u) { return u.convert(204, TimeUnit.MILLISECONDS); }
+        public long getExposure(TimeUnit u) { return u.convert(micros, TimeUnit.MICROSECONDS); }
+        public boolean setExposure(long d, TimeUnit u) {
+            micros = Math.max(1000, Math.min(204000, u.toMicros(d)));
+            if (mode == Mode.Manual) send();
+            return true;
+        }
+        public boolean isExposureSupported() { return true; }
+        public boolean getAePriority() { return aePriority; }
+        public boolean setAePriority(boolean p) { aePriority = p; return true; }
+    }
+
+    static class Gain implements GainControl {
+        int gain = 100;
+        public int getMinGain() { return 0; }
+        public int getMaxGain() { return 255; }
+        public int getGain() { return gain; }
+        public boolean setGain(int g) { gain = Math.max(0, Math.min(255, g)); return true; }
+    }
+
+    static class Focus implements FocusControl {
+        Mode mode = Mode.ContinuousAuto;
+        double length = 0;
+        public Mode getMode() { return mode; }
+        public boolean setMode(Mode m) { mode = m; return true; }
+        public boolean isModeSupported(Mode m) { return m != Mode.Unknown; }
+        public double getMinFocusLength() { return 0; }
+        public double getMaxFocusLength() { return 250; }
+        public double getFocusLength() { return length; }
+        public boolean setFocusLength(double f) { length = f; return true; }
+        public boolean isFocusLengthSupported() { return true; }
+    }
+
+    static class WhiteBalance implements WhiteBalanceControl {
+        Mode mode = Mode.AUTO;
+        int temp = 4600;
+        public Mode getMode() { return mode; }
+        public boolean setMode(Mode m) { mode = m; return true; }
+        public int getMinWhiteBalanceTemperature() { return 2800; }
+        public int getMaxWhiteBalanceTemperature() { return 6500; }
+        public int getWhiteBalanceTemperature() { return temp; }
+        public boolean setWhiteBalanceTemperature(int t) { temp = t; return true; }
+    }
+
+    static class Ptz implements PtzControl {
+        PanTiltHolder pt = new PanTiltHolder();
+        int zoom = 100;
+        public PanTiltHolder getPanTilt() { return pt; }
+        public boolean setPanTilt(PanTiltHolder p) { pt = p; return true; }
+        public PanTiltHolder getMinPanTilt() { return new PanTiltHolder(); }
+        public PanTiltHolder getMaxPanTilt() { return new PanTiltHolder(); }
+        public int getZoom() { return zoom; }
+        public boolean setZoom(int z) { zoom = z; return true; }
+        public int getMinZoom() { return 100; }
+        public int getMaxZoom() { return 100; }
     }
 
     public static class AprilTags extends AprilTagProcessor {

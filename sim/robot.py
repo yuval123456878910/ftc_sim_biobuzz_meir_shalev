@@ -18,7 +18,8 @@ COMPONENT_TYPES = ["distance", "color", "camera", "touch", "imu", "odometry",
 COMPONENT_DEFAULTS = {
     "distance": {"pitch": 0.0, "max_range": 78.0},
     "color": {"pitch": -90.0},
-    "camera": {"pitch": 20.0, "fov": 70.0, "range": 144.0},
+    "camera": {"pitch": 20.0, "fov": 70.0, "range": 144.0, "model": "ideal", "fps": 0.0, "exposure_ms": 0.0,
+               "shutter": "global"},
     "touch": {},
     "imu": {},
     "odometry": {},
@@ -29,6 +30,16 @@ COMPONENT_DEFAULTS = {
     "motor": {"max_rpm": 312.0, "ticks_per_rev": 537.7},
     "servo": {},
     "crservo": {},
+}
+
+# Real cameras. "ideal" = the old behavior: every call sees the field right now, no blur.
+# fps: new frames per second. exposure_ms: blur while moving. rolling shutter: rows are read one after
+# another (top to bottom, ~0.9 of a frame), so a turning robot sees tags shifted and skewed.
+CAMERA_MODELS = {
+    "ideal": {"fps": 0.0, "exposure_ms": 0.0, "shutter": "global"},
+    "goBILDA rolling 30fps": {"fov": 70.0, "fps": 30.0, "exposure_ms": 15.0, "shutter": "rolling"},
+    "goBILDA global 100fps": {"fov": 70.0, "fps": 100.0, "exposure_ms": 4.0, "shutter": "global"},
+    "custom": {},
 }
 
 DEFAULT_CONFIG = {
@@ -534,6 +545,8 @@ class Robot:
 
     def reset_hardware(self):
         """New OpMode = fresh hardware state, like the real robot controller."""
+        self.cam_frames = {}       # camera name -> frame state (see hardware.camera_frame)
+        self.cam_exposure = {}     # camera name -> manual exposure (ms) the code set with ExposureControl
         for m in self.motors.values():
             m.power = 0.0
             m.direction = 1
