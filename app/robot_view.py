@@ -204,6 +204,12 @@ class RobotView:
         if self.label.text != label:
             self.label.text = label
 
+    def show_pose(self, x, y, th, visible=True):
+        """Replay: put the model at a recorded pose."""
+        self.root.position = V(x, y, 0)
+        self.root.rotation_y = -math.degrees(th)
+        self.root.enabled = visible
+
     def sensor_beams(self, world, on):
         """Draw distance sensor beams to what they hit."""
         r = self.robot

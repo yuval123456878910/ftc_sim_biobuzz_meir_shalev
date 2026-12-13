@@ -180,6 +180,43 @@ what the manual lists as STRATEGIC (ramming, 6+ balls, repeating it). Human play
 early) is enforced instead: the N key only enters NECTAR when it is allowed. In Sandbox the same checks
 run, but nothing is scored: the event says what it *would* cost. Test pinning with **+ Dummy robot**.
 
+## Replay
+
+Every run is recorded (about 30 pictures per simulated second, the last 20 minutes): a match, or an OpMode from
+INIT on. Press **Replay** at the top to watch it again; the live simulation waits while you do.
+
+* **Play / Pause** (Space), **Back / Next** (arrow keys) one frame, **Start** (Home), and drag the bar to jump.
+* **Speed** 0.1x to 4x: slow motion shows exactly where a shot or a path goes wrong.
+* The camera keys (1-5) and mouse work as usual, so you can watch from any side.
+* The timer, score, telemetry and events show what they were at that moment.
+* **Exit replay** (Esc) goes back to the live simulation exactly where it was.
+
+A new recording starts with each INIT, START MATCH and Reset Field.
+
+**Save / Open:** in the replay bar, **Save** writes the recording to one small file (`reports/replay_<time>.ftcreplay`,
+usually well under 1 MB for a full match) that you can keep or send to a teammate. **Open** plays a saved replay,
+even on another computer or with a different robot loaded: the file carries the robots it recorded (their
+configs) along with the robots' moves, the balls, the HIVEs, the score, the telemetry and the events. Replay files
+hold only numbers and text, so opening one someone sent you is safe.
+
+## Shot tuner
+
+Press **Shot tuner** at the top. It checks every flywheel speed from where your robot stands, with the same
+physics as the simulator (gravity, air drag, and a ball only scores when it comes in through the up cell's opening):
+
+* **Scores at ... ticks/s, best ...**: the speeds that go in from here, and the middle of that range (the most
+  forgiving one). Drag the robot around and it updates.
+* **Aim:** *turn to the target* checks as if the robot turned to face the opening; *keep robot heading* uses the
+  way it points now.
+* **Fire test shot** launches one ball right now at the test speed (Sandbox only) and tells you if it scored.
+  **Use best speed** sets the test speed to the best one.
+* **Make distance table** works out the speeds for distances from 1.5 ft out (robot center to the opening,
+  flat), in front of the open cell. It saves `reports/shot_table_<time>.txt`, copies it, and includes a Java
+  array (`SHOT_TABLE`) you can paste into your aiming code.
+
+The results come from the robot's launcher settings (angle, height, top speed in the Robot Editor), so measure
+those on the real robot to make the table match it.
+
 ## Run reports (for fixing your code with an AI)
 
 The simulator records every run: each shot, intake, bump into the field, crash and telemetry line.

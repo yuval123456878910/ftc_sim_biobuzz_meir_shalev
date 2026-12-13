@@ -8,11 +8,14 @@ import traceback
 
 from ursina import (AmbientLight, DirectionalLight, Entity, Text, Vec3, camera, color, held_keys,
                     mouse, time, window)
+from ursina.prefabs.slider import Slider
 
 from sim import geometry as G
 from sim.hardware import Gamepad
 from sim.code_import import _java_files as _java_names, import_folder, link_name, linked_source, resync_linked
 from sim.match import Match
+from sim import shot_tuner
+from sim.replay import EXT as REPLAY_EXT, ReplayRecorder
 from sim.report import Recorder
 from sim.java_bridge import load_java_opmodes, make_runner
 from sim.opmode import load_opmodes
@@ -59,6 +62,9 @@ class SimApp:
         self.recorder = Recorder()             # run report: shots, misses, intakes, bumps, errors
         self.world.recorder = self.recorder
         self._rec_state = None
+        self.replay = ReplayRecorder()         # pictures of the run, for the Replay player
+        self.rp = None                         # replay player state while replaying
+        self.tuner = None                      # shot tuner state while its panel is open
         cfg = load_config(config_path)
         self.robot = Robot(cfg, cfg.get("alliance", "red"))
         self.world.add_robot(self.robot)
@@ -126,6 +132,33 @@ class SimApp:
                                 prefix="Keys: ")
         x += 0.125
         button(t, "Report", x, y, 0.08, on_click=self.save_report, col=BTN_ON)
+        x += 0.085
+        self.replay_btn = button(t, "Replay", x, y, 0.08, on_click=self.toggle_replay)
+        x += 0.085
+        self.tuner_btn = button(t, "Shot tuner", x, y, 0.1, on_click=self.toggle_tuner)
+
+        # ---------------- replay bar (bottom middle)
+        self.replay_bar = Group()
+        g = self.replay_bar
+        bx, by = -0.43, -0.29
+        panel(g, bx, by, 0.86, 0.09)
+        bx += 0.012
+        by -= 0.01
+        button(g, "Start", bx, by, 0.055, on_click=lambda: self.replay_seek(0.0, absolute=True))
+        button(g, "Back", bx + 0.06, by, 0.05, on_click=lambda: self.replay_step(-1))
+        self.rp_play_btn = button(g, "Play", bx + 0.115, by, 0.065, on_click=self.replay_play, col=BTN_GO)
+        button(g, "Next", bx + 0.185, by, 0.05, on_click=lambda: self.replay_step(+1))
+        self.rp_speed = Cycle(g, bx + 0.24, by, 0.1, ["0.1x", "0.25x", "0.5x", "1x", "2x", "4x"], "1x",
+                              lambda v: None, prefix="Speed ")
+        self.rp_time = label(g, "", bx + 0.35, by - 0.006, 0.68, color.rgb(1, 0.9, 0.5))
+        button(g, "Save", bx + 0.555, by, 0.065, on_click=self.save_replay, col=BTN_ON)
+        button(g, "Open", bx + 0.625, by, 0.065, on_click=self.open_replay)
+        button(g, "Exit replay", bx + 0.73, by, 0.105, on_click=self.toggle_replay, col=BTN_STOP)
+        self.rp_slider = g.add(Slider(0, 1, default=0, dynamic=True, parent=camera.ui, x=bx + 0.02,
+                                      y=by - 0.055, scale=(1.62, 0.9)))
+        self.rp_slider.knob.text_entity.enabled = False
+        self.rp_slider.on_value_changed = self._replay_slider
+        self.replay_bar.show(False)
 
         # ---------------- left panel: opmodes + telemetry
         self.left = Group()
@@ -205,6 +238,10 @@ class SimApp:
         if m == self.mode and getattr(self, "_mode_built", False):
             return
         self._mode_built = True
+        if self.tuner:
+            self.toggle_tuner()
+        if self.rp:
+            self.toggle_replay()
         if self.mode == "editor" and m != "editor":
             self.editor.close()
             self.robot.reset_hardware()
@@ -550,6 +587,24 @@ class SimApp:
     def on_input(self, key):
         if self.typing():
             return
+        if self.rp:
+            if key == "space":
+                self.replay_play()
+            elif key in ("left arrow", "left arrow hold", ","):
+                self.replay_step(-1)
+            elif key in ("right arrow", "right arrow hold", "."):
+                self.replay_step(+1)
+            elif key == "home":
+                self.replay_seek(0.0, absolute=True)
+            elif key == "escape":
+                self.toggle_replay()
+            elif key in ("scroll up", "scroll down") and not self.over_ui():
+                self.cam.zoom(1 if key == "scroll up" else -1)
+            elif key in ("1", "2", "3", "4", "5"):
+                v = ["audience", "top", "red", "blue", "follow"][int(key) - 1]
+                self.cam_cycle.set_options(self.cam_cycle.options, v)
+                self.set_camera(v)
+            return
         if self.mode == "editor":
             self.editor.input(key)
         if key in ("scroll up", "scroll down"):
@@ -574,7 +629,7 @@ class SimApp:
         elif key == "tab" and self.mode != "editor":
             self.panels_hidden = not getattr(self, "panels_hidden", False)
             self.left.show(not self.panels_hidden)
-            self.right.show(not self.panels_hidden)
+            self.right.show(not self.panels_hidden and not self.tuner)
             for b in self.auto_btns + self.tele_btns:
                 b.enabled = self.mode == "sandbox" and not self.panels_hidden
             for b in self.match_btns:
@@ -707,6 +762,13 @@ class SimApp:
         over_ui = self.over_ui()
         self.cam.enabled_input = not self.drag
         self.cam.update(over_ui)
+        if self.rp:
+            self.replay_frame()
+            self.hud_timer -= time.dt
+            if self.hud_timer <= 0:
+                self.hud_timer = 0.1
+                self.update_hud()                # only counts down the status line while replaying
+            return
         self.update_drag()
         if self.mode != "editor" and not self.paused:
             self.read_gamepad()
@@ -726,6 +788,8 @@ class SimApp:
                 self.match.step(DT)
             if steps == max_steps:
                 self.acc = 0.0
+            if steps:
+                self.replay.record(self.world)
             if steps == 0:
                 self.world._sync_contained()     # held balls follow a dragged robot between physics steps
             # how fast the simulation really runs (simulated s per real s), for the "slow" warning
@@ -749,11 +813,331 @@ class SimApp:
         if self.hud_timer <= 0:
             self.hud_timer = 0.1
             self.update_hud()
+            self.replay.hud = {"timer": self.timer_text.text, "red": self.score_red.text,
+                               "blue": self.score_blue.text, "bred": self.breakdown_red.text,
+                               "bblue": self.breakdown_blue.text, "runner": self.runner_text.text,
+                               "telemetry": self.telemetry_text.text, "events": self.events_text.text}
+            if self.tuner:
+                self.tuner_tick()
+
+    # ================================================================== shot tuner
+    def _launcher(self):
+        return next((c for c in self.robot.components if c["type"] == "launcher"), None)
+
+    def toggle_tuner(self):
+        if self.tuner:
+            self.tuner["group"].clear()
+            self.tuner = None
+            self.tuner_btn.color = BTN
+            self.right.show(not self.panels_hidden and self.mode != "editor")
+            return
+        if self.mode == "editor" or self.rp:
+            self.status("Open the shot tuner in Sandbox or Match mode")
+            return
+        c = self._launcher()
+        if c is None:
+            self.status("This robot has no launcher (add one in the Robot Editor)", error=True)
+            return
+        self.right.show(False)
+        g = Group()
+        a = window.aspect_ratio
+        XR = a / 2 - 0.36
+        panel(g, XR, 0.455, 0.35, 0.82)
+        x, y = XR + 0.015, 0.445
+        label(g, "SHOT TUNER", x, y, 1.0, color.rgb(1, 0.85, 0.3))
+        button(g, "x", XR + 0.305, y + 0.002, 0.03, 0.028, on_click=self.toggle_tuner, col=BTN_STOP)
+        y -= 0.035
+        info = label(g, "", x, y, 0.6, color.rgb(0.8, 0.85, 0.9))
+        y -= 0.075
+        aim = Cycle(g, x, y, 0.32, ["turn to the target", "keep robot heading"], "turn to the target",
+                    lambda v: self._tuner_dirty(), prefix="Aim: ")
+        y -= 0.045
+        result = label(g, "", x, y, 0.72, color.rgb(0.6, 1, 0.6))
+        y -= 0.095
+        label(g, "Test speed (ticks/s)", x, y - 0.004, 0.7)
+        tps_text = label(g, "", x + 0.18, y - 0.004, 0.75, color.rgb(0.6, 0.9, 1))
+        button(g, "-", x + 0.25, y, 0.034, 0.026, lambda: self._tuner_bump(-1), text_size=0.9)
+        button(g, "+", x + 0.289, y, 0.034, 0.026, lambda: self._tuner_bump(+1), text_size=0.9)
+        y -= 0.04
+        button(g, "Fire test shot", x, y, 0.155, 0.034, on_click=self.tuner_fire, col=BTN_GO)
+        button(g, "Use best speed", x + 0.165, y, 0.155, 0.034, on_click=self._tuner_use_best)
+        y -= 0.045
+        button(g, "Make distance table (copy + save)", x, y, 0.32, 0.034, on_click=self.tuner_table, col=BTN_ON)
+        y -= 0.045
+        table = label(g, "", x, y, 0.56, color.rgb(0.9, 0.95, 1))
+        self.tuner = {"group": g, "info": info, "aim": aim, "result": result, "tps_text": tps_text,
+                      "table": table, "tps": None, "key": None, "scan": None, "shot": None, "comp": c}
+        self.tuner_btn.color = BTN_ON
+        self.tuner_tick()
+        self.status("Shot tuner: move the robot (drag it) and watch which flywheel speeds score from there", seconds=9)
+
+    def _tuner_dirty(self):
+        if self.tuner:
+            self.tuner["key"] = None
+            self.tuner_tick()
+
+    def _tuner_bump(self, sgn):
+        t = self.tuner
+        mx = shot_tuner.motor_max_tps(self.robot, t["comp"]) or 2800.0
+        t["tps"] = max(0.0, min(mx, (t["tps"] or 0.0) + sgn * 10.0 * (4.0 if held_keys["shift"] else 1.0)))
+        t["tps_text"].text = f"{t['tps']:.0f}"
+
+    def _tuner_use_best(self):
+        t = self.tuner
+        if t and t["scan"] and t["scan"]["best"] is not None:
+            t["tps"] = float(t["scan"]["best"])
+            t["tps_text"].text = f"{t['tps']:.0f}"
+
+    def tuner_tick(self):
+        """Re-scan when the robot moved (called 10x per second while the panel is open)."""
+        t = self.tuner
+        r, c = self.robot, t["comp"]
+        aim = t["aim"].value == "turn to the target"
+        h = self.world.hives[r.alliance]
+        key = (round(r.x, 1), round(r.y, 1), round(r.th, 3), aim, h.up_side, c.get("pitch"),
+               c.get("max_speed"), tuple(c.get("pos", ())))
+        if key != t["key"] and h.tipping == 0:
+            t["key"] = key
+            sc = shot_tuner.scan(self.world, r, c, aim=aim)
+            t["scan"] = sc
+            cell = "audience-side" if h.up_side < 0 else "far-side"
+            t["info"].text = (f"{c.get('name')}: {sc['pitch_deg']:.0f} deg, leaves {sc['launch_z']:.1f} in high\n"
+                              f"top speed {sc['max_tps']:.0f} ticks/s = "
+                              f"{shot_tuner.speed_for_tps(r, c, sc['max_tps']):.0f} in/s\n"
+                              f"Target: {r.alliance.upper()} HIVE, {cell} cell")
+            t["result"].text = (f"Robot {sc['dist_ft']:.2f} ft from the opening\n"
+                                + "\n".join(textwrap.wrap(shot_tuner.tps_text(sc), 34)))
+            if t["tps"] is None:
+                t["tps"] = float(sc["best"] or 1000)
+                t["tps_text"].text = f"{t['tps']:.0f}"
+        # result of the last test shot
+        sh = t["shot"]
+        if sh:
+            st = int(self.world.state[sh["b"]]) if sh["b"] < self.world.n else -1
+            if st == 2:                                   # IN_CELL
+                self.status(f"Test shot at {sh['tps']:.0f} ticks/s: SCORED", seconds=6)
+                t["shot"] = None
+            elif self.world.time - sh["t"] > 2.5:
+                last = next((x for x in reversed(self.recorder.shots) if x["t"] >= round(sh["t"], 2) - 0.02), None)
+                txt = ((last or {}).get("miss") or {}).get("text", "")
+                why = f" - {txt}" if txt and txt != "hit" else ""
+                self.status(f"Test shot at {sh['tps']:.0f} ticks/s: missed{why}", seconds=10)
+                t["shot"] = None
+
+    def tuner_fire(self):
+        t = self.tuner
+        if self.match.running:
+            self.status("Not during a match (use Sandbox)")
+            return
+        r, c = self.robot, t["comp"]
+        if t["aim"].value == "turn to the target":
+            r.th = shot_tuner.aim_heading(self.world, r, c)
+            r.w = 0.0
+        b = self.world.test_fire(r, c, t["tps"] or 0.0)
+        self.field_view.sync_balls(force=True)
+        t["shot"] = {"b": b, "t": self.world.time, "tps": t["tps"] or 0.0}
+        t["key"] = None
+        if self.paused:
+            self.status("Unpause (P) to see the test shot fly")
+
+    def tuner_table(self):
+        t = self.tuner
+        r, c = self.robot, t["comp"]
+        rows, ang = shot_tuner.table(self.world, r, c)
+        if not rows:
+            self.status("No room for a table here", error=True)
+            return
+        txt = shot_tuner.table_text(rows, c, r.cfg.get("name", "robot"))
+        lines = ["dist ft   lowest  BEST  highest"]
+        for d, sc in rows:
+            lines.append(f"{d:5.2f}    " + ("   -   no speed scores" if sc["best"] is None else
+                                          f"{sc['lo']:5.0f}  {sc['best']:5.0f}  {sc['hi']:5.0f}"))
+        t["table"].text = "\n".join(lines[:17])
+        folder = os.path.join(self.root_dir, "reports")
+        os.makedirs(folder, exist_ok=True)
+        path = os.path.join(folder, "shot_table_" + time_mod.strftime("%Y%m%d_%H%M%S") + ".txt")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(txt + "\n")
+        from . import dialogs
+        copied = dialogs.copy_text(txt)
+        self.status(f"Table saved: reports/{os.path.basename(path)}" + (" and copied" if copied else ""), seconds=10)
+
+    # ================================================================== replay
+    def _rec(self):
+        """The recording being played: the live one, or one opened from a file."""
+        return self.rp["rec"] if self.rp else self.replay
+
+    def toggle_replay(self):
+        if self.rp:
+            self._close_replay()
+            return
+        if len(self.replay.frames) < 2:
+            self.status("Nothing recorded yet - pick a saved replay to open (or run an OpMode / a match first)")
+            self.open_replay()
+            return
+        self._open_player(self.replay, None)
+
+    def _open_player(self, rec, meta):
+        if self.tuner:
+            self.toggle_tuner()
+        self.end_drag()
+        views = None
+        if meta is not None:                          # a replay from a file: its own robots
+            views = []
+            for rm in meta.get("robots", []):
+                try:
+                    rb = Robot(copy.deepcopy(rm["cfg"]), rm.get("alliance", "red"))
+                    rb.id = int(rm["id"])
+                    rb.dummy = bool(rm.get("dummy"))
+                    views.append(RobotView(rb))
+                except Exception:
+                    pass
+            for v in self.robot_views:
+                v.root.enabled = False
+        self.rp = {"t": rec.times[0], "playing": False, "rec": rec, "views": views, "meta": meta}
+        self.replay_bar.show(True)
+        self.replay_btn.color = BTN_ON
+        self._rp_show()
+        what = "" if meta is None else f" from {meta.get('_file', 'file')}"
+        self.status(f"REPLAY{what}: Space play/pause, arrows step, drag the bar to scrub, Esc to exit "
+                    "(the live simulation waits)", seconds=10)
+
+    def _close_replay(self):
+        for v in self.rp.get("views") or []:
+            v.destroy()
+        self.rp = None
+        self.replay_bar.show(False)
+        self.replay_btn.color = BTN
+        for v in self.robot_views:
+            v.root.enabled = True
+        self.field_view.sync_balls(force=True)
+        self.hud_timer = 0.0
+        self.status("Back to the live simulation" + ("  (paused)" if self.paused else ""))
+
+    def save_replay(self):
+        rec = self._rec()
+        if len(rec.frames) < 2:
+            self.status("Nothing to save yet")
+            return
+        from . import dialogs
+        folder = os.path.join(self.root_dir, "reports")
+        os.makedirs(folder, exist_ok=True)
+        name = "replay_" + time_mod.strftime("%Y%m%d_%H%M%S") + REPLAY_EXT
+        path = dialogs.save_file("Save replay", os.path.join(folder, name), ext=REPLAY_EXT,
+                                 filetypes=(("Simulator replay", "*" + REPLAY_EXT),))
+        if not path:
+            return
+        if self.rp and self.rp.get("meta") is not None:      # re-saving an opened file: keep its robots
+            robots, info = self.rp["meta"].get("robots", []), self.rp["meta"].get("info", {})
+        else:
+            robots = [{"id": r.id, "alliance": r.alliance, "dummy": bool(r.dummy),
+                       "name": r.cfg.get("name", "robot"), "cfg": r.cfg} for r in self.world.robots]
+            info = {"saved": time_mod.strftime("%Y-%m-%d %H:%M:%S"), "mode": self.mode,
+                    "opmode": self.runner.name if self.runner else None}
+        try:
+            rec.save(path, robots, info)
+        except Exception as ex:
+            self.status(f"Could not save the replay: {ex}", error=True)
+            return
+        mb = os.path.getsize(path) / 1e6
+        self.status(f"Replay saved: {path}  ({mb:.1f} MB) - open it with Replay > Open", seconds=12)
+
+    def open_replay(self):
+        from . import dialogs
+        path = dialogs.open_file("Open a replay", [("Simulator replay", "*" + REPLAY_EXT), ("All files", "*.*")],
+                                 initialdir=os.path.join(self.root_dir, "reports"))
+        if not path:
+            return
+        try:
+            rec, meta = ReplayRecorder.load(path)
+        except Exception as ex:
+            self.status(f"Could not open the replay: {ex}", error=True)
+            return
+        if len(rec.frames) < 2:
+            self.status("That replay is empty", error=True)
+            return
+        meta["_file"] = os.path.basename(path)
+        if self.rp:
+            self._close_replay()
+        self._open_player(rec, meta)
+
+    def replay_play(self):
+        if not self.rp:
+            return
+        rec = self._rec()
+        if not self.rp["playing"] and self.rp["t"] >= rec.times[-1] - 1e-6:
+            self.rp["t"] = rec.times[0]                   # at the end: play from the start
+        self.rp["playing"] = not self.rp["playing"]
+
+    def replay_step(self, n):
+        if not self.rp:
+            return
+        rec = self._rec()
+        self.rp["playing"] = False
+        i = rec.index_at(self.rp["t"]) + n
+        i = max(0, min(len(rec.times) - 1, i))
+        self.rp["t"] = rec.times[i]
+        self._rp_show()
+
+    def replay_seek(self, t, absolute=False):
+        if not self.rp:
+            return
+        rec = self._rec()
+        t0, t1 = rec.times[0], rec.times[-1]
+        self.rp["t"] = max(t0, min(t1, t if absolute is False else t0 + t))
+        self._rp_show()
+
+    def _replay_slider(self):
+        if not self.rp or not self.rp_slider.knob.dragging:
+            return                                   # only the user dragging the bar seeks
+        rec = self._rec()
+        t0, t1 = rec.times[0], rec.times[-1]
+        t = t0 + self.rp_slider.value * (t1 - t0)
+        if abs(t - self.rp["t"]) > 1e-3:
+            self.rp["playing"] = False
+            self.rp["t"] = t
+            self._rp_show(move_slider=False)
+
+    def replay_frame(self):
+        rp = self.rp
+        rec = self._rec()
+        if rp["playing"]:
+            rp["t"] += time.dt * float(self.rp_speed.value.rstrip("x"))
+            if rp["t"] >= rec.times[-1]:
+                rp["t"] = rec.times[-1]
+                rp["playing"] = False
+            self._rp_show()
+        self.rp_play_btn.text = "Pause" if rp["playing"] else "Play"
+
+    def _rp_show(self, move_slider=True):
+        rec = self._rec()
+        f = rec.frames[rec.index_at(self.rp["t"])]
+        self.field_view.show_frame(f)
+        poses = {i: (x, y, th) for i, x, y, th in f.robots}
+        for v in self.rp.get("views") or self.robot_views:
+            p = poses.get(v.robot.id)
+            if p:
+                v.show_pose(*p)
+            else:
+                v.show_pose(0, 0, 0, visible=False)
+        h = f.hud
+        if h:
+            self.timer_text.text = "REPLAY  " + h.get("timer", "")
+            self.score_red.text, self.score_blue.text = h.get("red", ""), h.get("blue", "")
+            self.breakdown_red.text, self.breakdown_blue.text = h.get("bred", ""), h.get("bblue", "")
+            self.runner_text.text = h.get("runner", "")
+            self.telemetry_text.text = h.get("telemetry", "")
+            self.events_text.text = h.get("events", "")
+        t0, t1 = rec.times[0], rec.times[-1]
+        self.rp_time.text = f"{f.t - t0:6.2f} / {t1 - t0:.2f} s"
+        if move_slider:
+            self.rp_slider.value = (f.t - t0) / max(1e-6, t1 - t0)
 
     # ================================================================== reports
     def new_report(self):
-        """Start a fresh run report."""
+        """Start a fresh run report (and a fresh replay recording)."""
         self.recorder.clear()
+        self.replay.clear()
         self._rec_state = None
 
     def _report_info(self):
@@ -809,6 +1193,8 @@ class SimApp:
             self._status_ttl = ttl - 0.1
             if self._status_ttl <= 0:
                 self.status_label.text = ""
+        if self.rp:
+            return
         if self.runner:                        # report: telemetry + OpMode state changes
             self.recorder.snapshot_telemetry(self.world, self.runner.telemetry.lines)
             st = self.runner.state

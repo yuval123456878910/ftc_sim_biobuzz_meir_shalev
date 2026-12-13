@@ -183,6 +183,24 @@ class FieldView:
             e.position = V(x, y, z)
             e.visible = int(w.state[b]) != 5          # 5 = GONE (taken out of play)
 
+    def show_frame(self, f):
+        """Replay: draw a recorded frame (the live world is not touched)."""
+        for al, ang in f.hives.items():
+            self.hive_roots[al].rotation_x = -math.degrees(ang)
+        n = len(f.pos)
+        while len(self.ball_entities) < n:
+            self.ball_entities.append(Entity(model="sphere", shader=LIT))
+        for b, e in enumerate(self.ball_entities):
+            if b >= n:
+                e.visible = False
+                continue
+            k = int(f.kind[b])
+            e.scale = 2 * G.KIND_RADIUS[k]
+            e.color = YELLOW if k == G.POLLEN else (RED if k == G.RED_NECTAR else BLUE)
+            x, y, z = f.pos[b]
+            e.position = V(float(x), float(y), float(z))
+            e.visible = int(f.state[b]) != 5
+
     def sync(self):
         for al, h in self.world.hives.items():
             self.hive_roots[al].rotation_x = -math.degrees(h.angle)

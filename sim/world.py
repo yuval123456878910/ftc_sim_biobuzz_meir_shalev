@@ -474,6 +474,33 @@ class World:
         if s is not None and s.continuous:
             st["cooldown"] /= max(0.3, abs(s.phys_power))
 
+    def test_fire(self, r, c, tps):
+        """Shot tuner: launch one ball now at a given flywheel speed (ticks/s), without the feeder.
+        Uses a stored ball, or a fresh POLLEN if the robot is empty."""
+        from .shot_tuner import speed_for_tps
+        if r.stored:
+            b = r.stored.pop(0)
+        else:
+            b = self._new_ball(G.POLLEN)
+            self.state[b] = HELD
+        (lx, ly, lz), _ = r.comp_world(c)
+        yaw = r.th + math.radians(c.get("yaw", 0))
+        pitch = r.launcher_pitch(c)
+        speed = speed_for_tps(r, c, tps)
+        v = (math.cos(pitch) * math.cos(yaw) * speed + r.vx,
+             math.cos(pitch) * math.sin(yaw) * speed + r.vy,
+             math.sin(pitch) * speed)
+        self.pos[b] = (lx, ly, lz)
+        self._release(b, (lx, ly, lz), v)
+        if self.recorder:
+            m = r.motors.get(c.get("motor", ""))
+            fw = {"motor": m.name, "tps": round(tps, 1), "max_tps": round(m.max_tps, 1),
+                  "ratio_of_max": round(tps / max(1.0, m.max_tps), 3), "power_set": None,
+                  "target_tps_set": round(tps, 1), "mode": "shot tuner"} if m else None
+            self.recorder.on_launch(self, r, c, b, (lx, ly, lz), v, {
+                "pitch_deg": math.degrees(pitch), "yaw_deg": math.degrees(yaw), "flywheel": fw})
+        return b
+
     def _release(self, b, p, v):
         if self.state[b] == HELD:
             self.no_robot_until[b] = self.time + 0.3   # don't hit the robot that just shot it

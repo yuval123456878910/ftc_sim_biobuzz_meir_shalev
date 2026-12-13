@@ -22,13 +22,13 @@ def open_file(title, filetypes, initialdir=None):
     return path or None
 
 
-def save_file(title, initial):
+def save_file(title, initial, ext=".json", filetypes=(("Robot config", "*.json"),)):
     from tkinter import filedialog
     root = _root()
     try:
-        path = filedialog.asksaveasfilename(title=title, defaultextension=".json",
+        path = filedialog.asksaveasfilename(title=title, defaultextension=ext,
                                             initialdir=os.path.dirname(initial), initialfile=os.path.basename(initial),
-                                            filetypes=[("Robot config", "*.json")], parent=root)
+                                            filetypes=list(filetypes), parent=root)
     finally:
         root.destroy()
     return path or None
