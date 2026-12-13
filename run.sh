@@ -1,15 +1,15 @@
 #!/usr/bin/env sh
 # BIOBUZZ simulator launcher for Linux, macOS and Git Bash / MinGW on Windows.
 # First run: downloads uv (a small Python manager), a private Python 3.13 and the packages into
-# this folder (.tools and .venv). Nothing is installed system-wide; delete those two folders to undo.
+# this folder (.tools and venv). Nothing is installed system-wide; delete those two folders to undo.
 # Later runs start right away. Arguments go to main.py, e.g.:  ./run.sh robots/default_robot.json
 set -e
 cd "$(dirname "$0")"
 ROOT="$(pwd)"
 
 case "$(uname -s)" in
-    MINGW*|MSYS*|CYGWIN*) WIN=1; EXE=".exe"; VPY="$ROOT/.venv/Scripts/python.exe" ;;
-    *)                    WIN=0; EXE="";     VPY="$ROOT/.venv/bin/python" ;;
+    MINGW*|MSYS*|CYGWIN*) WIN=1; EXE=".exe"; VPY="$ROOT/venv/Scripts/python.exe" ;;
+    *)                    WIN=0; EXE="";     VPY="$ROOT/venv/bin/python" ;;
 esac
 
 export UV_PYTHON_INSTALL_DIR="$ROOT/.tools/python"   # keep the downloaded Python inside this folder
@@ -46,7 +46,7 @@ setup() {
     fi
     if [ -n "$UV" ]; then
         echo "== Setting up Python 3.13 and the packages (first run only) ..."
-        "$UV" venv --python 3.13 "$ROOT/.venv"
+        "$UV" venv --python 3.13 "$ROOT/venv"
         "$UV" pip install --python "$VPY" -r requirements.txt
     else
         # no internet tool / uv failed: fall back to an installed Python 3.10+
@@ -57,14 +57,14 @@ setup() {
             exit 1
         fi
         echo "== Using $PY to make the venv ..."
-        "$PY" -m venv "$ROOT/.venv"
+        "$PY" -m venv "$ROOT/venv"
         "$VPY" -m pip install -r requirements.txt
     fi
-    cp requirements.txt "$ROOT/.venv/.installed-requirements"
+    cp requirements.txt "$ROOT/venv/.installed-requirements"
 }
 
 # (re)install when the venv is missing or requirements.txt changed since the last install
-if [ ! -x "$VPY" ] || ! cmp -s requirements.txt "$ROOT/.venv/.installed-requirements"; then
+if [ ! -x "$VPY" ] || ! cmp -s requirements.txt "$ROOT/venv/.installed-requirements"; then
     setup
 fi
 

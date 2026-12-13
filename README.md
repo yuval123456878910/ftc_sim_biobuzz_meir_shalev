@@ -16,7 +16,7 @@ You don't need Python installed. Start the simulator with the launcher for your 
 | Windows Git Bash / MinGW | `./run.sh` |
 
 The first run downloads [uv](https://docs.astral.sh/uv/) (a small Python manager), a private Python 3.13 and the
-packages from `requirements.txt` (about 120 MB to download, about 370 MB on disk) into this folder: `.tools/` and `.venv/`. Nothing is
+packages from `requirements.txt` (about 120 MB to download, about 370 MB on disk) into this folder: `.tools/` and `venv/`. Nothing is
 installed system-wide; delete those two folders to undo it. Later runs start right away, and the packages are
 reinstalled by themselves when `requirements.txt` changes. If the download is not possible, the launchers use an
 installed Python 3.10+ instead.
@@ -31,13 +31,30 @@ pip install -r requirements.txt
 python main.py
 ```
 
-**Linux notes:** you need a desktop with OpenGL (any normal desktop install has it). To copy a run report to the
-clipboard, install `wl-clipboard` (Wayland) or `xclip` (X11); without one the report is still saved in `reports/`.
-For gamepads, your user may need to be in the `input` group.
+### Linux notes
+
+* Use `./run.sh`. If you downloaded the project as a ZIP (not `git clone`), run `sh run.sh` instead.
+* `curl` or `wget` must be installed for the first-run download (most distributions have one).
+* You need a desktop with OpenGL; any normal desktop install has it.
+* To copy a run report to the clipboard, install `wl-clipboard` (Wayland) or `xclip` (X11). Without one the
+  report is still saved in `reports/`.
+* Gamepads: your user may need to be in the `input` group (`sudo usermod -aG input $USER`, then log in again).
+* Java OpModes: `sudo apt install openjdk-17-jdk` (or your distribution's JDK package), or Android Studio's JDK.
+
+### macOS notes (not tested yet)
+
+* Use `./run.sh` in Terminal, or `sh run.sh` if you downloaded the project as a ZIP.
+* Works on Apple Silicon (M1-M4) and Intel Macs: the first run gets the right Python for your Mac.
+* On a MacBook keyboard press **fn + F2** (switch gamepad) and **fn + F5** (reload OpModes).
+* macOS may ask to allow Terminal to run downloaded programs, or ask for Input Monitoring permission for a
+  gamepad: allow it in System Settings > Privacy & Security.
+* Copying a run report to the clipboard uses `pbcopy`, which every Mac has.
+* Java OpModes: Android Studio's built-in JDK is found by itself, or install a JDK 17+ (e.g. Temurin).
+* On Retina screens the window or text may look smaller or bigger than on Windows.
 
 Java OpModes also need a Java JDK (17 or newer). The simulator finds it through JAVA_HOME or PATH, in the usual
 install folders, or Android Studio's built-in JDK, so if you already program your robot in Android Studio there
-is nothing to install. On Linux, `sudo apt install openjdk-17-jdk` (or your distribution's JDK package) also works.
+is nothing to install.
 
 ## goBILDA StarterBot (Mecanum) for BIOBUZZ
 
