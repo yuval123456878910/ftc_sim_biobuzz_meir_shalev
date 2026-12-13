@@ -1,5 +1,6 @@
 """Native open/save file dialogs (tkinter, opened only for the moment they are needed)."""
 import os
+import sys
 
 
 def _root():
@@ -185,6 +186,26 @@ def _win_clipboard(text):
         user32.CloseClipboard()
 
 
+def _unix_clipboard(text):
+    """Linux / macOS: hand the text to a clipboard tool, which keeps it after we let go
+    (a Tk clipboard on X11 empties as soon as its window closes)."""
+    import shutil
+    import subprocess
+    tools = [["pbcopy"]]
+    if os.environ.get("WAYLAND_DISPLAY"):
+        tools.append(["wl-copy"])
+    tools += [["xclip", "-selection", "clipboard"], ["xsel", "--clipboard", "--input"]]
+    for cmd in tools:
+        if shutil.which(cmd[0]):
+            try:
+                subprocess.run(cmd, input=text.encode("utf-8"), check=True, timeout=5,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                return True
+            except Exception:
+                continue
+    return False
+
+
 def copy_text(text):
     """Put text on the clipboard. Returns True if it worked."""
     if os.name == "nt":
@@ -193,6 +214,11 @@ def copy_text(text):
                 return True
         except Exception:
             pass
+    else:
+        if _unix_clipboard(text):
+            return True
+        if sys.platform.startswith("linux"):
+            return False             # Tk would drop it right away; the report file is still saved
     try:
         root = _root()
         root.clipboard_clear()

@@ -7,16 +7,37 @@ whole match with live scoring.
 
 ## Install and run
 
+You don't need Python installed. Start the simulator with the launcher for your system:
+
+| System | Start it with |
+|---|---|
+| Windows | double-click `run.bat` (or run it in a terminal) |
+| Linux / macOS | `./run.sh` in a terminal (once: `chmod +x run.sh` if needed) |
+| Windows Git Bash / MinGW | `./run.sh` |
+
+The first run downloads [uv](https://docs.astral.sh/uv/) (a small Python manager), a private Python 3.13 and the
+packages from `requirements.txt` (about 120 MB to download, about 370 MB on disk) into this folder: `.tools/` and `.venv/`. Nothing is
+installed system-wide; delete those two folders to undo it. Later runs start right away, and the packages are
+reinstalled by themselves when `requirements.txt` changes. If the download is not possible, the launchers use an
+installed Python 3.10+ instead.
+
+Both launchers start with the team robot (`robots/meir_shalev.json`). Arguments go to `main.py`, so
+`run.bat robots\default_robot.json` or `./run.sh robots/default_robot.json` starts with another robot.
+
+If you already have Python 3.10+, the manual way still works:
+
 ```powershell
 pip install -r requirements.txt
 python main.py
 ```
 
-On Windows you can also double-click `run.bat`. It starts with the team robot (`robots\meir_shalev.json`). To start with another robot: `python main.py robots\my_robot.json` (e.g. `robots\default_robot.json`).
+**Linux notes:** you need a desktop with OpenGL (any normal desktop install has it). To copy a run report to the
+clipboard, install `wl-clipboard` (Wayland) or `xclip` (X11); without one the report is still saved in `reports/`.
+For gamepads, your user may need to be in the `input` group.
 
 Java OpModes also need a Java JDK (17 or newer). The simulator finds it through JAVA_HOME or PATH, in the usual
 install folders, or Android Studio's built-in JDK, so if you already program your robot in Android Studio there
-is nothing to install.
+is nothing to install. On Linux, `sudo apt install openjdk-17-jdk` (or your distribution's JDK package) also works.
 
 ## goBILDA StarterBot (Mecanum) for BIOBUZZ
 
