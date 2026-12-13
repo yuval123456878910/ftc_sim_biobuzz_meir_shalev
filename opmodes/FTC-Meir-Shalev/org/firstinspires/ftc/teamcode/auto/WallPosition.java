@@ -15,9 +15,9 @@ import org.firstinspires.ftc.teamcode.sensors.WallDistance;
 public class WallPosition {
   // ---- MEASURE ON THE ROBOT ----
   /** Feet from the robot center to the front sensor face. */
-  private static final double FRONT_OFFSET_FT = 0;
+  private static final double FRONT_OFFSET_FT = 8.9 / 12.0; // from the simulator robot file
   /** Feet from the robot center to the left sensor face. */
-  private static final double LEFT_OFFSET_FT = 0;
+  private static final double LEFT_OFFSET_FT = 8.9 / 12.0;  // from the simulator robot file
   // ------------------------------
 
   /**
