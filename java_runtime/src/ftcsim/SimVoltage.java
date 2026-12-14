@@ -3,7 +3,8 @@ package ftcsim;
 import com.qualcomm.robotcore.hardware.VoltageSensor;
 
 public class SimVoltage implements VoltageSensor {
-    public double getVoltage() { return 12.8; }
+    /** The robot's battery voltage: it sags while motors pull current. */
+    public double getVoltage() { return Bridge.num(Bridge.call("V")); }
     public String getDeviceName() { return "Control Hub"; }
     public String getConnectionInfo() { return "sim"; }
     public int getPortNumber() { return 0; }

@@ -262,6 +262,8 @@ class Editor:
               lambda v: (drive.__setitem__("type", v), self._apply()))
         y -= 0.036
         num("Max speed (in/s)", drive, "max_speed", 5, "{:.0f}", lo=5, hi=200)
+        drive.setdefault("mass_lb", 30.0)
+        num("Weight (lb)", drive, "mass_lb", 1, "{:.0f}", lo=5, hi=60, rebuild=False)
         num("Track width (in)", drive, "track_width", 0.5, lo=4, hi=30)
         num("Wheel base (in)", drive, "wheel_base", 0.5, lo=4, hi=30)
         label(g, "Alliance", x, y - 0.006, 0.7)
@@ -529,7 +531,7 @@ class Editor:
             label(g, "Reversed = +power spins it the other way.\nA CR servo feeding a launcher feeds faster\n"
                      "at more power.", x, y, 0.6, color.rgb(0.75, 0.75, 0.75))
         else:
-            row("Full travel time (s)", lambda: ss.get("travel_time", 0.286),
+            row("Full travel time (s)", lambda: ss.get("travel_time", 0.8),
                 lambda v: (ss.__setitem__("travel_time", v), self._apply(False)), 0.05, "{:.2f}", 0.05, 5)
             label(g, "Time to move from 0 to 1 (e.g. goBILDA speed servo\n~0.3 s, torque servo ~0.6 s).\n"
                      "Reversed = setPosition(0) and (1) swap ends.", x, y, 0.6, color.rgb(0.75, 0.75, 0.75))

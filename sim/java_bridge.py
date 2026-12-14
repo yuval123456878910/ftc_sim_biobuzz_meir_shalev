@@ -408,13 +408,15 @@ class JavaOpModeRunner:
         if op == "P":                              # setCameraPose: x y z (in) yaw pitch roll (deg), FTC robot frame
             self.robot.__dict__.setdefault("cam_pose_code", {})[a[0]] = tuple(float(v) for v in a[1:7])
             return ""
+        if op == "V":                              # VoltageSensor.getVoltage(): the battery, sagging under load
+            return repr(float(getattr(self.robot, "v_batt", 12.8)))
         if op == "I":                              # setLensIntrinsics(fx, fy, cx, cy) of the camera's AprilTag processor
             self.robot.__dict__.setdefault("cam_intrinsics", {})[a[0]] = (float(a[1]), float(a[3]), float(a[4]))
             return ""
         if op == "F":
             c = self.robot.comp(a[0])
             fps = float(c.get("fps", 0) or 0) if c else 0.0
-            return repr(fps if fps > 0 else 30.0)
+            return repr(float(fps if fps > 0 else 30.0))
         if op == "Q":
             if not self.ctx.stop_requested:
                 self.ctx.stop_requested = True
@@ -433,7 +435,7 @@ class JavaOpModeRunner:
             n = d.getNormalizedColors()
             return f"{n.red / d.gain:.5f} {n.green / d.gain:.5f} {n.blue / d.gain:.5f} {d.getDistance(DistanceUnit.INCH):.4f}"
         if method == "_ypr":
-            return repr(d.getRobotYawPitchRollAngles().getYaw(AngleUnit.RADIANS))
+            return repr(float(d.getRobotYawPitchRollAngles().getYaw(AngleUnit.RADIANS)))
         if method == "_angvel":
             return repr(float(r.imu_rate))                 # what the gyro feels (bias, noise)
         if method == "_pose":

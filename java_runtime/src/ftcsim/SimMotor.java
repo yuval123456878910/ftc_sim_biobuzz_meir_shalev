@@ -51,9 +51,15 @@ public class SimMotor implements DcMotorEx {
     public double getVelocity() { return Bridge.num(d("getVelocity")); }
     public double getVelocity(AngleUnit unit) { return Bridge.num(d("getVelocity", unit.name())); }
     public void setPIDCoefficients(RunMode m, PIDCoefficients c) { }
-    public void setPIDFCoefficients(RunMode m, PIDFCoefficients c) { pidf = c; }
-    public void setVelocityPIDFCoefficients(double p, double i, double dd, double f) { pidf = new PIDFCoefficients(p, i, dd, f); }
-    public void setPositionPIDFCoefficients(double p) { }
+    public void setPIDFCoefficients(RunMode m, PIDFCoefficients c) {
+        if (m == RunMode.RUN_TO_POSITION) { setPositionPIDFCoefficients(c.p); return; }
+        setVelocityPIDFCoefficients(c.p, c.i, c.d, c.f);
+    }
+    public void setVelocityPIDFCoefficients(double p, double i, double dd, double f) {
+        pidf = new PIDFCoefficients(p, i, dd, f);
+        d("setVelocityPIDFCoefficients", p, i, dd, f);       // the simulated hub uses them
+    }
+    public void setPositionPIDFCoefficients(double p) { d("setPositionPIDFCoefficients", p); }
     public PIDCoefficients getPIDCoefficients(RunMode m) { return new PIDCoefficients(pidf.p, pidf.i, pidf.d); }
     public PIDFCoefficients getPIDFCoefficients(RunMode m) { return pidf; }
     public void setTargetPositionTolerance(int t) { tolerance = t; d("setTargetPositionTolerance", t); }

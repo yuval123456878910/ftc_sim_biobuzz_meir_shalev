@@ -46,9 +46,9 @@ class ExampleRedAuto(LinearOpMode):
         self.go_to(*SHOOT)
 
         for i in range(4):                               # fire the 4 pre-loads
-            self.sleep(350)
+            self.sleep(450)                              # flywheel back up to speed, feeder back down
             feeder.setPosition(1.0)
-            self.sleep(250)
+            self.sleep(500)                              # a servo needs ~0.4 s to swing halfway (0.8 s full range)
             feeder.setPosition(0.0)
         flywheel.setPower(0.0)
 

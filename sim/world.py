@@ -398,7 +398,7 @@ class World:
                 self._launcher(r, c, st)
 
     def _intake(self, r, c, st):
-        p = r.motor_applied(c.get("motor", ""))
+        p = r.motor_speed(c.get("motor", ""))           # how fast the roller really turns
         if abs(p) < 0.15:
             return
         (ix, iy, iz), d = r.comp_world(c)

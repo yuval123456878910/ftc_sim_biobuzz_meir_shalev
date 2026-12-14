@@ -212,18 +212,23 @@ Press **Test bench** (top left). The right panel gets four tabs. The left panel 
 * **Motors:** click a motor to set it up.
   * **Motor type...** picks a goBILDA Yellow Jacket or REV motor (e.g. "goBILDA 312 rpm (19.2:1)"), which sets
     **Top speed (RPM)** and **Encoder ticks/rev**. You can also type the numbers in yourself.
-  * The four drive motors share one type. Their RPM sets the robot's top speed: 90 % of the wheel's free
-    speed, a typical loaded drivetrain.
-  * **Spin-up time** is how long a mechanism motor (like a flywheel) takes to reach its speed.
+  * The four drive motors share one type. The editor shows the top speed as 90 % of the wheel's free speed. The
+    real top speed comes out of the physics (see *Motors and servos: physics*).
+  * **Spin-up time** is how long a mechanism motor (like a flywheel) takes to reach its speed at 12 V. It sets the
+    inertia of what the motor turns. Leave it at the default to use an estimated flywheel / roller.
   * **Mounted: normal / reversed** is the motor's physical direction (mounted or wired backwards), separate
     from `setDirection` in your code. For drive motors, **Mirrored side** (left / right / none) says which side
     is mounted mirrored. The tab shows whether +power rolls each wheel forward or backward, so you know which
     motors your code must reverse.
   * **Max power (%)** models a weak or worn motor. Lower one drive wheel and the robot drifts, like a real
-    robot with a bad motor. `setVelocity` still reaches its target if the motor is fast enough.
+    robot with a bad motor. `setVelocity` still reaches its target if the motor is fast enough (the hub's velocity
+    loop makes up for it).
 * **Servos:** **Mounted normal / reversed** swaps the ends of `setPosition(0)` and `setPosition(1)`. For
-  continuous servos it flips the spin. **Full travel time** is how fast a positional servo moves (about
-  0.3 s for a speed servo). **Max power** applies to CR servos.
+  continuous servos it flips the spin. **Full travel time** is how fast a positional servo moves over the full
+  0..1 range: 0.8 s by default (REV Smart Servo, 270°, on the hub's 5 V), about 0.45 s for a goBILDA super speed
+  servo. **Max power** applies to CR servos.
+* **Robot tab → Weight (lb):** the robot's weight (default 30). Heavier = slower to speed up, but more grip before
+  the wheels slip.
 * **Components:** a list of every sensor and mechanism with its type and position. Click one to edit it in the
   right panel, then click on the robot to move it there.
 * The settings are saved in the robot JSON under `motor_settings` and `servo_settings` (by hardware name).
@@ -449,6 +454,28 @@ A laptop on battery can be 2-3 times slower. With the Main Controller on a lapto
 |---|---|---|
 | Driving | 60 fps, real time | 29 fps, 0.9x |
 | Shooting (camera picture) | 58 fps, real time | 23 fps, slow motion 0.4x |
+
+## Motors and servos: physics
+
+Motors and servos move by physics, not by setting a speed. The numbers are goBILDA's motor spec plus estimates (marked in `sim/robot.py`).
+
+* **DC motors** (goBILDA Yellow Jacket: 6000 rpm, 0.144 N·m and 9.2 A at stall for the bare motor; a gearbox multiplies the torque and divides the speed):
+  * The torque falls in a straight line from stall to free speed (back-EMF). The hub applies power x battery voltage.
+  * **BRAKE** shorts the motor when the power is 0, so it stops fast. **FLOAT** coasts.
+  * `getCurrent()` gives the real current.
+* **Battery:** 12.8 V with 0.07 Ω inside. It sags while motors pull current: stalled against a wall the drive pulls ~24 A and the battery drops to ~11 V. `hardwareMap.voltageSensor` reads it.
+* **The hub's control modes:**
+  * `RUN_USING_ENCODER` + `setVelocity`: the hub's velocity PIDF with the SDK's defaults (P 10, I 3, D 0, F 0). A flywheel overshoots ~15 % and settles in ~2 s, like the real defaults. `setVelocityPIDFCoefficients` / `setPIDFCoefficients` change the gains.
+  * `RUN_USING_ENCODER` + `setPower(p)`: the hub aims for p x 85 % of the max speed.
+  * `RUN_TO_POSITION`: target speed = 5 x error (ticks), capped by `setPower`, through the same velocity loop.
+* **Drive:** each wheel's motor torque pushes the robot (mass from **Weight**), against rolling and roller friction.
+  * A wheel that pushes harder than its tires grip (90 % of the weight on it) slips. This happens when flooring it from a stop or pushing a wall, and the encoders count the spinning wheel.
+  * Full power: ~66 in/s after about 1 s, for the team robot at 30 lb.
+* **Mechanism motors** spin up their load (flywheel, intake roller) by the same motor curve. A launcher's ball speed follows the flywheel's real speed. An intake only grabs while its roller really turns.
+* **Servos:**
+  * A position servo turns at its top speed (**Full travel time**) and slows down over the last few degrees.
+  * A CR servo takes ~0.06 s to change speed and ignores powers under 0.03.
+  * Code that waits too little for a servo misses, like on the real robot. The example autos wait 0.5 s for the feeder (it needs ~0.4 s to pass halfway).
 
 ## Sensors: measured, not looked up
 

@@ -209,6 +209,17 @@ Overlays are recorded into replays and replay files.
 - **Camera picture all the time** (default *picture always (30+ fps)*). Your code's tags come from the real picture, not geometry: 46-48 fps here, 44-45 while shooting.
   - If the app drops under 30 fps or into slow motion for 3 s, it falls back to "picture while shooting" for 30 s, then tries again. Each further fallback lasts twice as long, up to 10 min.
 - Test bench → Lens focus has a 14 in step (the team robot's focus).
+
+### 20. Motors and servos by physics
+- **DC motor model** from goBILDA's Yellow Jacket spec: a torque line from stall to free speed, current, BRAKE vs FLOAT. Before, motors jumped toward a set speed.
+- **Battery** 12.8 V that sags with current; `VoltageSensor` and `getCurrent()` read the real values.
+- **The hub's controllers:** `setVelocity` runs the SDK's default PIDF (P 10, I 3). The flywheel overshoots ~15 % and settles in ~2 s; before, it was exact at once. `RUN_TO_POSITION` and `RUN_USING_ENCODER` + `setPower` work like the hub. `setVelocityPIDFCoefficients` works.
+- **Drive by wheel forces:** robot weight (new **Weight (lb)** field, default 30), tire grip and rolling friction. Wheels slip when they push harder than they grip; this replaces the fixed 45 % slip from item 19.
+  - The team robot reaches ~66 in/s at full power in ~1 s.
+  - Stalled on a wall it pulls 24 A and the battery drops to 11.2 V.
+- **Servos:** position servos take 0.8 s for the full range by default (REV Smart Servo), not 0.29 s, and slow down near the target. CR servos ramp and have a deadband.
+- The example autos (Python and Java) now wait 0.5 s for the feeder servo. With that they tip the HIVE again (37 points).
+- The team's Parking Red finds the robot with the wall sensors during INIT and drives its route.
 ---
 
 ## Team code (FTC-Meir-Shalev), written by the team

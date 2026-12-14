@@ -59,8 +59,7 @@ DEFAULT_CONFIG = {
     "drive": {
         "type": "mecanum",                 # mecanum | tank
         "max_speed": 60.0,                 # in/s at full power
-        "max_turn_rate": 360.0,            # deg/s cap
-        "accel_time": 0.15,                # seconds to reach commanded speed
+        "mass_lb": 30.0,                   # robot weight: how fast it speeds up, how hard the wheels grip
         "track_width": 14.0,
         "wheel_base": 12.0,
         "wheel_diameter": 4.09,
@@ -331,6 +330,26 @@ def save_config(cfg, path):
 
 
 # --------------------------------------------------------------------------- devices
+# DC motors. goBILDA Yellow Jacket (5203) bare motor at 12 V: 6000 rpm free, 0.144 N*m stall torque, 9.2 A stall,
+# 0.25 A free (goBILDA's spec). A gearbox multiplies the torque by its ratio (x GEAR_EFF for its losses) and divides
+# the speed. Torque falls in a straight line from stall to free speed (back-EMF); the hub drives the motor with
+# power x battery voltage. Inertias and losses are estimates.
+BARE_RPM, BARE_STALL_NM, STALL_A, FREE_A, NOMINAL_V = 6000.0, 0.144, 9.2, 0.25, 12.0
+GEAR_EFF = 0.88
+# The hub's velocity loop (RUN_USING_ENCODER + setVelocity, and RUN_TO_POSITION): the SDK's default PIDF
+# coefficients for REV hubs are P=10, I=3, D=0, F=0, in hub units (power 32767 = full, error in ticks/s; the
+# integral adds up every HUB_LOOP_S). The integral's exact units in the firmware are not published: estimate.
+HUB_PIDF = (10.0, 3.0, 0.0, 0.0)
+HUB_LOOP_S = 0.05
+POSITION_P = 5.0              # RUN_TO_POSITION: target speed (ticks/s) per tick of error (SDK default P = 5)
+ACHIEVABLE = 0.85             # RUN_USING_ENCODER + setPower(p): the hub aims for p x 85 % of the max ticks/s
+
+
+DRIVE_EFFICIENCY = 0.9         # the editor's "top speed" is 90 % of the motors' free speed
+FLYWHEEL_J = 1.2e-4            # a ~0.25 kg, 4 in flywheel: ~2 s to full speed on a 6000 rpm motor
+ROLLER_J = 3.0e-5              # an intake roller / compliant wheels
+
+
 class MotorState:
     def __init__(self, name, max_rpm=312.0, ticks_per_rev=537.7):
         self.name = name
@@ -343,53 +362,125 @@ class MotorState:
         self.raw_ticks = 0.0        # physical encoder, motor sense
         self.offset = 0.0           # for STOP_AND_RESET
         self.raw_tps = 0.0          # physical ticks / second
-        self.max_tps = max_rpm / 60.0 * ticks_per_rev
+        self.max_tps = max_rpm / 60.0 * ticks_per_rev      # free speed at 12 V
         self.ticks_per_rev = ticks_per_rev
         self.target_velocity = None  # setVelocity (ticks/s)
-        self.applied = 0.0          # power actually applied after control mode (motor sense)
+        self.applied = 0.0          # duty cycle the hub sends (-1..1, motor sense) after its control mode
         self.is_drive = False
         self.mount = 1              # -1: mounted / wired backwards (shaft turns the other way for + power)
         self.power_limit = 1.0      # max output (1.0 = 100 %), e.g. a weak motor or a slipping belt
-        self.spin_up = None         # seconds to reach speed (None = 0.25 s default)
+        self.spin_up = None         # seconds to reach speed at 12 V (sets the load's inertia), None = default
+        self.load_j = 2.0e-4        # inertia on the output shaft (kg m^2); set per mechanism by the robot
+        self.current = 0.0          # amps drawn
+        self.v_batt = NOMINAL_V     # battery voltage the hub sees (set by the robot every step)
+        self.pidf = HUB_PIDF
+        self._integral = 0.0
+        self._last_err = 0.0
+
+    # ---- motor constants
+    def free_rad(self):
+        """Free speed of the output shaft at 12 V (rad/s)."""
+        return max(1e-3, self.max_tps / max(1e-6, self.ticks_per_rev) * 2 * math.pi)
+
+    def stall_nm(self):
+        rpm = max(1.0, self.free_rad() * 60 / (2 * math.pi))
+        return BARE_STALL_NM * (BARE_RPM / rpm) * (GEAR_EFF if rpm < BARE_RPM * 0.9 else 1.0)
+
+    def inertia(self):
+        if self.spin_up:      # editor's spin-up time: ~95 % of free speed in that time at 12 V (3 time constants)
+            return max(1e-7, float(self.spin_up) / 3.0 * self.stall_nm() / self.free_rad())
+        return self.load_j
 
     def output(self):
-        """What the mechanism actually gets: applied power, mounting direction and power limit."""
+        """Mechanism drive (-1..1, mechanism sense): the duty cycle after mounting and power limit."""
         return self.applied * self.mount * self.power_limit
+
+    def speed_ratio(self):
+        """How fast the mechanism turns, as a share of the motor's free speed (mechanism sense)."""
+        return self.raw_tps * self.mount / max(1.0, self.max_tps)
 
     def position(self):
         return int(round((self.raw_ticks - self.offset) * self.direction))
 
-    def compute_applied(self):
+    # ---- the hub's control modes -> duty cycle
+    def _velocity_loop(self, target, dt, limit=1.0):
+        """Hub velocity PIDF to `target` ticks/s (code sense). Returns duty (code sense)."""
+        P, I, D, F = self.pidf
+        v = self.raw_tps * self.direction
+        err = target - v
+        self._integral += err * dt / HUB_LOOP_S
+        i_max = 32767.0 / max(1e-6, I) if I > 0 else 0.0          # anti-windup: the I term alone is at most full
+        self._integral = max(-i_max, min(i_max, self._integral))
+        d = (err - self._last_err) / dt * HUB_LOOP_S if dt > 0 else 0.0
+        self._last_err = err
+        out = (P * err + I * self._integral + D * d + F * target) / 32767.0
+        return max(-limit, min(limit, out))
+
+    def compute_applied(self, dt=0.0):
         p = self.power
         if self.mode == "STOP_AND_RESET_ENCODER":
             self.offset = self.raw_ticks
+            self._integral = 0.0
             return 0.0
         if self.mode == "RUN_TO_POSITION":
             err = self.target - self.position()
-            if abs(err) <= self.target_tolerance:
-                cmd = 0.0
-            else:
-                cmd = max(-1.0, min(1.0, err * 0.01)) * abs(p)
-            return cmd * self.direction
-        if self.target_velocity is not None and self.mode == "RUN_USING_ENCODER":
-            # the velocity PID reaches the target as long as the (limited) motor is fast enough
-            cap = self.max_tps * max(0.05, self.power_limit)
-            return max(-1.0, min(1.0, self.target_velocity / cap)) * self.direction
+            lim = min(1.0, abs(p))
+            if abs(err) <= self.target_tolerance or lim == 0.0:
+                self._integral = 0.0
+                return 0.0
+            vt = max(-lim * self.max_tps, min(lim * self.max_tps, getattr(self, "pos_p", POSITION_P) * err))
+            return self._velocity_loop(vt, dt, lim) * self.direction
+        if self.mode == "RUN_USING_ENCODER":
+            vt = self.target_velocity if self.target_velocity is not None else p * ACHIEVABLE * self.max_tps
+            if vt == 0.0 and self.target_velocity is None:
+                self._integral = 0.0
+                return 0.0                  # setPower(0): the motor is off (brake / float), not held at 0 speed
+            return self._velocity_loop(vt, dt) * self.direction
         return max(-1.0, min(1.0, p)) * self.direction
 
     def busy(self):
         return self.mode == "RUN_TO_POSITION" and abs(self.target - self.position()) > self.target_tolerance
 
-    def update_free(self, dt):
-        """Non-drive motor: simple first-order speed model."""
-        self.applied = self.compute_applied()
-        target = self.applied * self.power_limit * self.max_tps
-        if self.applied == 0.0 and not self.zero_power_brake:
-            k = 1.5 if self.spin_up is None else 0.4 / max(0.02, self.spin_up)
+    # ---- physics of a motor turning its own load (not the drive: the robot moves those)
+    def torque_at(self, duty, omega):
+        """Shaft torque (N m) at this duty (-1..1, after power limit) and speed (rad/s), and the current (A)."""
+        ts, wf = self.stall_nm(), self.free_rad()
+        if duty == 0.0 and not self.zero_power_brake:
+            return -math.copysign(ts * FREE_A / STALL_A, omega) if abs(omega) > 1e-3 else 0.0, 0.0
+        x = duty * self.v_batt / NOMINAL_V - omega / wf      # (V - back-EMF) / 12 V, the winding sees this
+        return ts * x, (STALL_A * abs(x) if duty != 0.0 else 0.0)
+
+    def update_free(self, dt, load_torque=0.0):
+        """Non-drive motor: torque from the motor curve speeds up / slows down its load (exact for the straight
+        torque line, so it is stable for light loads too)."""
+        self.applied = self.compute_applied(dt)
+        duty = self.applied * self.power_limit
+        J = self.inertia()
+        w = self.raw_tps / self.ticks_per_rev * 2 * math.pi
+        ts, wf = self.stall_nm(), self.free_rad()
+        if duty == 0.0 and not self.zero_power_brake:            # FLOAT: coasts, only friction slows it
+            fr = ts * FREE_A / STALL_A + abs(load_torque)
+            dw = fr / J * dt
+            w = 0.0 if abs(w) <= dw else w - math.copysign(dw, w)
+            self.current = 0.0
         else:
-            k = 12.0 if self.spin_up is None else 3.0 / max(0.02, self.spin_up)
-        self.raw_tps += (target - self.raw_tps) * min(1.0, k * dt)
+            b = ts / wf                                           # back-EMF: torque lost per rad/s
+            a = ts * duty * self.v_batt / NOMINAL_V - load_torque
+            w_inf = a / b
+            w = w_inf + (w - w_inf) * math.exp(-b * dt / J)
+            self.current = STALL_A * abs(duty * self.v_batt / NOMINAL_V - w / wf) if duty != 0.0 else 0.0
+        self.raw_tps = w / (2 * math.pi) * self.ticks_per_rev
         self.raw_ticks += self.raw_tps * dt
+
+
+# Servos. A position servo turns toward its target at its top speed (travel_time for the full 0..1 range), slowing
+# down over the last few degrees (its own position loop); a CR servo speeds up to its new power in ~CR_RAMP_S and
+# ignores tiny powers (deadband). The default travel_time is a REV Smart Servo: 270 deg at ~0.17 s/60 deg on the
+# hub's 5 V = ~0.8 s. Estimates, not measured.
+SERVO_SLOW_ZONE = 0.04          # last part of the range (0..1) where the servo slows down
+CR_RAMP_S = 0.06
+CR_DEADBAND = 0.03
+SERVO_TRAVEL_S = 0.8
 
 
 class ServoState:
@@ -398,12 +489,13 @@ class ServoState:
         self.continuous = continuous
         self.position = 0.5 if not continuous else 0.0
         self.commanded = None
-        self.power = 0.0
+        self.power = 0.0            # CR servo: what the code set
+        self.actual_power = 0.0     # CR servo: what the wheel really does (ramps, deadband)
         self.direction = 1
         self.scale = (0.0, 1.0)
         self.actual = 0.5           # moves toward commanded at finite speed
         self.mount = 1              # -1: mounted backwards (horn turns the other way)
-        self.travel_time = 0.286    # seconds for the full 0..1 range
+        self.travel_time = SERVO_TRAVEL_S    # seconds for the full 0..1 range
         self.power_limit = 1.0      # CR servo max output
 
     @property
@@ -414,19 +506,20 @@ class ServoState:
     @property
     def phys_power(self):
         """CR servo: what the wheel really gets."""
-        return self.power * self.mount * self.power_limit
+        return self.actual_power * self.mount * self.power_limit
 
     def update(self, dt):
         if self.continuous:
+            tgt = 0.0 if abs(self.power) < CR_DEADBAND else self.power
+            self.actual_power += (tgt - self.actual_power) * min(1.0, dt / CR_RAMP_S)
             return
         if self.commanded is None:
             return
-        tgt = self.commanded
-        step = dt / max(0.02, self.travel_time)
-        if abs(tgt - self.actual) <= step:
-            self.actual = tgt
-        else:
-            self.actual += step if tgt > self.actual else -step
+        err = self.commanded - self.actual
+        top = dt / max(0.02, self.travel_time)                     # full speed, per step
+        step = min(top, abs(err) / SERVO_SLOW_ZONE * top) if abs(err) < SERVO_SLOW_ZONE else top
+        step = max(step, min(abs(err), 1e-4))
+        self.actual = self.commanded if abs(err) <= step else self.actual + math.copysign(step, err)
 
 
 # --------------------------------------------------------------------------- robot
@@ -448,12 +541,15 @@ class Robot:
         self.height = float(size["height"])
         d = cfg["drive"]
         self.drive_type = d.get("type", "mecanum")
-        self.max_speed = float(d["max_speed"])
-        self.accel_time = max(0.02, float(d.get("accel_time", 0.15)))
-        self.max_turn = math.radians(float(d.get("max_turn_rate", 360)))
+        self.max_speed = float(d["max_speed"])         # editor: 90 % of the drive motors' free speed at 12 V
         self.track = float(d.get("track_width", 14.0))
         self.wheelbase = float(d.get("wheel_base", 12.0))
         self.wheel_circ = math.pi * float(d.get("wheel_diameter", 4.09))
+        self.mass = max(1.0, float(d.get("mass_lb", 30.0))) * 0.4536     # kg
+        L, Wd = float(size["length"]) * self.IN, float(size["width"]) * self.IN
+        self.inertia_z = self.mass * (L * L + Wd * Wd) / 12.0               # a solid box (kg m^2)
+        self.n_wheels = max(1, sum(1 for k in self.WHEEL_KEYS if d["motors"].get(k)))
+        self.v_batt = getattr(self, "v_batt", self.BATTERY_V)
         tpr = float(d.get("ticks_per_rev", 537.7))
         self.drive_tpr = tpr
         self.left_mirrored = bool(d.get("left_side_mirrored", True))
@@ -468,7 +564,7 @@ class Robot:
         old_motors = getattr(self, "motors", {})
         old_servos = getattr(self, "servos", {})
         self.motors, self.servos = {}, {}
-        wheel_rpm = self.max_speed / self.wheel_circ * 60.0
+        wheel_rpm = self.max_speed / (self.wheel_circ * DRIVE_EFFICIENCY) * 60.0     # the motors' free rpm
         for key, n in names.items():
             if n:
                 m = old_motors.get(n) or MotorState(n, wheel_rpm, tpr)
@@ -504,6 +600,12 @@ class Robot:
         self._apply_device_settings(cfg)
         self.mech = {c["name"]: {"cooldown": 0.0, "last_feed": 0.0} for c in self.components
                      if c["type"] in ("intake", "launcher")}
+        # what each mechanism motor turns (inertia on its output shaft, kg m^2; estimates). The editor's
+        # spin-up time overrides it (see MotorState.inertia)
+        for c in self.components:
+            m = self.motors.get(c.get("motor", "")) if c["type"] in ("intake", "launcher") else None
+            if m is not None:
+                m.load_j = FLYWHEEL_J if c["type"] == "launcher" else ROLLER_J
 
     def _apply_device_settings(self, cfg):
         """Motors / Servos tab settings (cfg["motor_settings"], cfg["servo_settings"])."""
@@ -522,7 +624,7 @@ class Robot:
         for name, sv in self.servos.items():
             ss = ss_all.get(name) or {}
             sv.mount = -1 if ss.get("reversed") else 1
-            sv.travel_time = float(ss.get("travel_time", 0.286))
+            sv.travel_time = float(ss.get("travel_time", SERVO_TRAVEL_S))
             sv.power_limit = max(0.0, min(1.0, float(ss.get("power", 100)) / 100.0))
 
     def comp(self, name):
@@ -601,19 +703,31 @@ class Robot:
         return (wx, wy, wz), d
 
     # ---------------- drive
-    def _wheel_power(self, key):
+    def _wheel_power(self, key, dt=0.0):
+        """Duty cycle a drive wheel's motor gets (-1..1, + = wheel rolls forward), after the hub's control mode."""
         n = self.drive_names.get(key)
         m = self.motors.get(n) if n else None
         if not m:
             return 0.0
-        m.applied = m.compute_applied()
+        m.applied = m.compute_applied(dt)
         p = m.output()
         if self.mirrored_side != "none" and key.endswith(self.mirrored_side):
             p = -p            # motor turns its shaft forward, but the wheel goes backward
         return p
 
+    WHEEL_KEYS = ("front_left", "front_right", "back_left", "back_right")
+
+    def wheel_rows(self):
+        """Wheel surface speed (in/s, + = forward) = row . (forward in/s, left in/s, turn rad/s)."""
+        if self.drive_type == "tank":
+            h = self.track / 2
+            return {"front_left": (1, 0, -h), "back_left": (1, 0, -h), "front_right": (1, 0, h), "back_right": (1, 0, h)}
+        k = (self.track + self.wheelbase) / 2
+        return {"front_left": (1, -1, -k), "front_right": (1, 1, k), "back_left": (1, 1, -k), "back_right": (1, -1, k)}
+
     def chassis_from_wheels(self, p):
-        """Wheel powers {front_left: ..} (+ = wheel rolls forward) -> (forward in/s, left in/s, turn rad/s, CCW +)."""
+        """Wheel powers -> the speed the robot would settle at with no load (forward in/s, left in/s, turn rad/s).
+        Only for display (Test bench); the robot itself moves by the wheel forces (drive_step)."""
         fl, fr = p.get("front_left", 0.0), p.get("front_right", 0.0)
         bl, br = p.get("back_left", 0.0), p.get("back_right", 0.0)
         V = self.max_speed
@@ -621,34 +735,80 @@ class Robot:
         if self.drive_type == "tank":
             l = (fl + bl) / (2 if self.drive_names.get("back_left") else 1)
             r = (fr + br) / (2 if self.drive_names.get("back_right") else 1)
-            fwd, side, tw = (l + r) / 2 * V, 0.0, (r - l) * V / self.track
-        else:
-            fwd = (fl + fr + bl + br) / 4 * V
-            side = (-fl + fr + bl - br) / 4 * V
-            tw = (-fl + fr - bl + br) / 4 * V / k
-        return fwd, side, max(-self.max_turn, min(self.max_turn, tw))
+            return (l + r) / 2 * V, 0.0, (r - l) * V / self.track
+        return ((fl + fr + bl + br) / 4 * V, (-fl + fr + bl - br) / 4 * V, (-fl + fr - bl + br) / 4 * V / k)
+
+    # Drive physics. Each wheel's motor gives a torque from its curve at the wheel's speed; the tread pushes the
+    # robot with torque / wheel radius, up to what the tires can grip (GRIP x the weight on that wheel), past
+    # that the wheel slips. Mecanum rollers and tiles cost ROLLING x the weight. Estimates, not measured.
+    GRIP = 0.9
+    ROLLING = 0.08
+    BATTERY_V = 12.8               # REV 12 V NiMH, charged, open circuit
+    BATTERY_R = 0.07               # battery + wires + hub (ohm)
+    IN = 0.0254                      # m per inch
+
+    def wheel_force(self, key, duty, s_in):
+        """(force N along the wheel, slipping?, wheel surface speed in/s, current A) for a drive wheel."""
+        n = self.drive_names.get(key)
+        m = self.motors.get(n) if n else None
+        if m is None:
+            return 0.0, False, s_in, 0.0
+        r_m = self.wheel_circ / (2 * math.pi) * self.IN
+        wf = m.free_rad()
+        tq, amps = m.torque_at(duty, s_in * self.IN / r_m)
+        f = tq / r_m
+        grip = self.GRIP * self.mass * 9.81 / max(1, self.n_wheels)
+        if abs(f) <= grip:
+            return f, False, s_in, amps
+        # slipping: the wheel spins up until the motor's torque equals what the tires can grip
+        g = math.copysign(grip, f)
+        if duty == 0.0 and not m.zero_power_brake:
+            return g, True, s_in, amps
+        x = g * r_m / m.stall_nm()
+        s_slip = (duty * m.v_batt / 12.0 - x) * wf * r_m / self.IN
+        return g, True, s_slip, STALL_A * abs(x) if duty != 0.0 else 0.0
 
     def drive_step(self, dt):
-        """Compute commanded chassis velocity from the drive motors and move toward it."""
-        if self.dummy:
-            tvx = tvy = tw = 0.0
-        else:
-            fwd, side, tw = self.chassis_from_wheels(
-                {k: self._wheel_power(k) for k in ("front_left", "front_right", "back_left", "back_right")})
-            tvx, tvy = rot(fwd, side, self.th)
+        """Move the robot by the forces its drive wheels make (and what friction takes away)."""
+        duty = {k: (0.0 if self.dummy else self._wheel_power(k, dt)) for k in self.WHEEL_KEYS}
+        self._wheel_duty = duty
         if getattr(self, "on_blocks", False):
-            # Test bench: robot propped up on a box, the wheels spin in the air and the robot stays put
+            # Test bench: robot propped up on a box, the wheels spin freely in the air and the robot stays put
             self.block_wheels = {}
-            for key in ("front_left", "front_right", "back_left", "back_right"):
-                if self.drive_names.get(key):
-                    self.block_wheels[key] = self._wheel_power(key) * self.max_speed      # in/s at the tread
+            for key in self.WHEEL_KEYS:
+                n = self.drive_names.get(key)
+                m = self.motors.get(n) if n else None
+                if m:
+                    self.block_wheels[key] = duty[key] * m.v_batt / 12.0 * m.free_rad() * \
+                        self.wheel_circ / (2 * math.pi)                         # in/s at the tread, no load
             self.vx = self.vy = self.w = 0.0
             return
-        self._cmd_vel = (tvx, tvy, tw)                 # what the motors drive the wheels toward
-        a = min(1.0, dt / self.accel_time)
-        self.vx += (tvx - self.vx) * a
-        self.vy += (tvy - self.vy) * a
-        self.w += (tw - self.w) * a
+        rows = self.wheel_rows()
+        fwd, side = rot(self.vx, self.vy, -self.th)
+        Q = [0.0, 0.0, 0.0]                        # force forward, force left (N), torque (N m)
+        amps = 0.0
+        for key in self.WHEEL_KEYS:
+            if not self.drive_names.get(key):
+                continue
+            row = rows[key]
+            s = row[0] * fwd + row[1] * side + row[2] * self.w
+            f, _, _, a = self.wheel_force(key, duty[key], s)
+            amps += a
+            Q[0] += f * row[0]
+            Q[1] += f * row[1]
+            Q[2] += f * row[2] * self.IN
+        self.drive_amps = amps
+        # rolling / roller friction against the motion
+        W = self.mass * 9.81
+        for i, v in ((0, fwd), (1, side)):
+            Q[i] -= self.ROLLING * W * math.tanh(v / 2.0)
+        Q[2] -= self.ROLLING * W * (self.track + self.wheelbase) / 4 * self.IN * math.tanh(self.w / 0.1)
+        if self.drive_type == "tank":
+            Q[1] = -self.GRIP * W * math.tanh(side / 0.5)      # wheels don't slide sideways
+        fwd += Q[0] / self.mass / self.IN * dt
+        side += Q[1] / self.mass / self.IN * dt
+        self.w += Q[2] / self.inertia_z * dt
+        self.vx, self.vy = rot(fwd, side, self.th)
         self.x += self.vx * dt
         self.y += self.vy * dt
         self.th = G.wrap_angle(self.th + self.w * dt)
@@ -656,15 +816,14 @@ class Robot:
 
     # ---------------- sensors that measure motion (they integrate what they feel, so they drift / slip)
     # Gyro: Control Hub IMU / Pinpoint: a small fixed bias (drift), scale error and noise on the turn rate.
-    # Wheel encoders count wheel turns: when the robot is blocked (wall, flower, HIVE leg) the wheels keep turning
-    # and slip, so the encoders keep counting (SLIP_SPIN of the speed the motors wanted; an estimate).
+    # Wheel encoders count wheel turns: a wheel that pushes harder than the tires grip (blocked by a wall, or
+    # flooring it from a stop) slips and spins faster than the robot moves (see wheel_force).
     # Pinpoint odometry pods roll on the tiles: they follow the real ground motion (also when pushed), with a
     # small scale error. All numbers are estimates (not measured on real parts).
     GYRO_BIAS_DPS = 0.012           # ~0.7 deg/min drift, sign random per robot
     GYRO_SCALE = 0.004              # turn 360 deg -> up to ~1.5 deg off
     GYRO_NOISE_DPS = 0.05
     POD_SCALE = 0.003
-    SLIP_SPIN = 0.45               # ~4 x 312 rpm motors vs tile grip on a ~30 lb robot: wheels slip near half speed
 
     def power_up_sensors(self):
         """Robot switched on here: the IMU reads 0, the pinpoint (0, 0, 0)."""
@@ -692,7 +851,8 @@ class Robot:
         if dt > 0:
             w = dth / dt
             self.imu_rate = w * (1 + g["scale"]) + g["bias"] + math.radians(g["rng"].gauss(0.0, self.GYRO_NOISE_DPS))
-            self.imu_yaw = G.wrap_angle(self.imu_yaw + self.imu_rate * dt)
+            self.imu_rate = float(self.imu_rate)
+            self.imu_yaw = float(G.wrap_angle(self.imu_yaw + self.imu_rate * dt))
         # pinpoint: pods measure the ground motion in the robot frame, its own gyro the heading
         fwd, side = rot(self.x - self.pp_track[0], self.y - self.pp_track[1], -self.pp_track[2])
         fwd *= 1 + g["pod"][0]
@@ -708,7 +868,7 @@ class Robot:
         rx, ry = rot(self.pp_pose[0] - ox, self.pp_pose[1] - oy, -oth)
         if dt > 0:
             self.odo_vel = ((rx - self.odo[0]) / dt, (ry - self.odo[1]) / dt)
-        self.odo = [rx, ry, G.wrap_angle(self.pp_pose[2] - oth)]
+        self.odo = [float(rx), float(ry), float(G.wrap_angle(self.pp_pose[2] - oth))]
 
     def pinpoint_frame(self):
         """The pinpoint's current pose estimate (field frame, from power-up): its resets are relative to this."""
@@ -720,28 +880,20 @@ class Robot:
         blocks = getattr(self, "on_blocks", False)
         if blocks:
             self.x, self.y, self.th = px, py, pth          # nothing pushes it off the box
-        free = getattr(self, "_free_pose", None)       # where the drive alone would have taken it
         dx, dy = self.x - px, self.y - py
         dth = G.wrap_angle(self.th - pth)
         if dt > 0:
             self.vx, self.vy, self.w = dx / dt, dy / dt, dth / dt
-        if free is not None and not blocks:
-            # blocked: the wheels keep turning and slip, so they turn more than the robot moved
-            fdx, fdy, fdth = free[0] - px, free[1] - py, G.wrap_angle(free[2] - pth)
-            if math.hypot(fdx - dx, fdy - dy) > 1e-4 or abs(fdth - dth) > 1e-5:
-                cv = getattr(self, "_cmd_vel", (0.0, 0.0, 0.0))   # stuck: the wheels spin up toward the motors' speed
-                fdx, fdy, fdth = cv[0] * dt, cv[1] * dt, cv[2] * dt
-                dx += (fdx - dx) * self.SLIP_SPIN
-                dy += (fdy - dy) * self.SLIP_SPIN
-                dth += (fdth - dth) * self.SLIP_SPIN
-        fwd, side = rot(dx, dy, -self.th)
-        k = (self.track + self.wheelbase) / 2
-        if self.drive_type == "tank":
-            wl = {"front_left": fwd - dth * self.track / 2, "back_left": fwd - dth * self.track / 2,
-                  "front_right": fwd + dth * self.track / 2, "back_right": fwd + dth * self.track / 2}
-        else:
-            wl = {"front_left": fwd - side - dth * k, "front_right": fwd + side + dth * k,
-                  "back_left": fwd + side - dth * k, "back_right": fwd - side + dth * k}
+        # each wheel turns with the ground under it, unless it pushes harder than the tires grip: then it slips
+        fwd, side = rot(self.vx, self.vy, -self.th)
+        duty = getattr(self, "_wheel_duty", {})
+        wl = {}
+        for key, row in self.wheel_rows().items():
+            s = row[0] * fwd + row[1] * side + row[2] * self.w
+            _, slip, s_wheel, _ = self.wheel_force(key, duty.get(key, 0.0), s)
+            wl[key] = s_wheel * dt
+        self.wheel_slip = {k: abs(v / dt - (rw[0] * fwd + rw[1] * side + rw[2] * self.w)) > 0.5
+                           for (k, v), rw in zip(wl.items(), self.wheel_rows().values())} if dt > 0 else {}
         if blocks:
             wl = {k: v * dt for k, v in getattr(self, "block_wheels", {}).items()}
         for key, dist in wl.items():
@@ -754,6 +906,20 @@ class Robot:
                 ticks = -ticks
             m.raw_ticks += ticks
             m.raw_tps = ticks / dt if dt > 0 else 0.0
+        # battery: sags with the current everything draws (open-circuit BATTERY_V, internal resistance BATTERY_R)
+        amps = getattr(self, "drive_amps", 0.0) + sum(m.current for m in self.motors.values() if not m.is_drive)
+        self.v_batt = max(7.0, self.BATTERY_V - self.BATTERY_R * amps)
+        for m in self.motors.values():
+            m.v_batt = self.v_batt
+            if m.is_drive and dt > 0:
+                m.current = 0.0
+        if dt > 0:
+            for key in self.WHEEL_KEYS:
+                n = self.drive_names.get(key)
+                if n and n in self.motors:
+                    rw = self.wheel_rows()[key]
+                    _, _, _, a = self.wheel_force(key, duty.get(key, 0.0), rw[0] * fwd + rw[1] * side + rw[2] * self.w)
+                    self.motors[n].current = a
         # other motors and servos
         for m in self.motors.values():
             if not m.is_drive:
@@ -771,12 +937,14 @@ class Robot:
 
     # ---------------- mechanisms helpers
     def motor_applied(self, name):
-        """Mechanism motor output (+ = the mechanism's forward way), after direction / mounting / power limit."""
+        """Mechanism motor drive (+ = the mechanism's forward way), after direction / mounting / power limit."""
         m = self.motors.get(name)
-        if not m:
-            return 0.0
-        m.applied = m.compute_applied()
-        return m.output()
+        return m.output() if m else 0.0
+
+    def motor_speed(self, name):
+        """How fast a mechanism motor really turns (share of its free speed, + = the mechanism's forward way)."""
+        m = self.motors.get(name)
+        return m.speed_ratio() if m else 0.0
 
     def launcher_pitch(self, c):
         hood = c.get("hood")
@@ -790,4 +958,4 @@ class Robot:
         m = self.motors.get(c.get("motor", ""))
         if not m:
             return 1.0
-        return max(0.0, min(1.0, abs(m.raw_tps) / max(1.0, m.max_tps)))
+        return max(0.0, min(1.2, abs(m.raw_tps) / max(1.0, m.max_tps)))   # a full battery can beat 12 V

@@ -203,7 +203,22 @@ class DcMotor(DcMotorSimple):
                     self._m.mode = DcMotor.RunMode.RUN_USING_ENCODER
 
     def getCurrent(self, unit=None):
-        return abs(self._m.applied) * 4.0
+        a = self._m.current                     # amps from the motor model
+        return a * 1000.0 if str(unit or "").upper().endswith("MILLIAMPS") else a
+
+    def setVelocityPIDFCoefficients(self, p, i, d, f):
+        """The hub's velocity loop gains (hub units, like the SDK: F ~ 32767 / max ticks per second)."""
+        self._m.pidf = (float(p), float(i), float(d), float(f))
+        self._m._integral = 0.0
+
+    def setPIDFCoefficients(self, mode, c):
+        if str(mode).endswith("RUN_TO_POSITION"):
+            self.setPositionPIDFCoefficients(getattr(c, "p", 5.0))
+        else:
+            self.setVelocityPIDFCoefficients(c.p, c.i, c.d, c.f)
+
+    def setPositionPIDFCoefficients(self, p):
+        self._m.pos_p = float(p)
 
     def getMotorType(self):
         return self
@@ -336,6 +351,19 @@ class DistanceSensor(HardwareDevice):
         if st["v"] is None:
             return DistanceUnit.from_inch(self.OUT_OF_RANGE_MM / 25.4, unit)
         return DistanceUnit.from_inch(st["v"], unit)
+
+
+class VoltageSensor:
+    """The hub's battery voltage: it sags while the motors pull current."""
+
+    def __init__(self, ctx):
+        self._ctx = ctx
+
+    def getVoltage(self):
+        return float(getattr(self._ctx.robot, "v_batt", 12.8))
+
+    def getDeviceName(self):
+        return "Control Hub"
 
 
 class TouchSensor(HardwareDevice):
@@ -1065,7 +1093,7 @@ class HardwareMap:
         self.crservo = _DeviceMapping(self, CRServo)
         self.touchSensor = _DeviceMapping(self, TouchSensor)
         self.colorSensor = _DeviceMapping(self, ColorSensor)
-        self.voltageSensor = []
+        self.voltageSensor = [VoltageSensor(ctx)]
 
     def names(self):
         """All configured device names with their kind."""

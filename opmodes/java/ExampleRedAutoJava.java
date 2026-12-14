@@ -57,9 +57,9 @@ public class ExampleRedAutoJava extends LinearOpMode {
         goTo(-12.75, -54, 90);                   // under the red audience-side CELL
 
         for (int i = 0; i < 4; i++) {            // fire the 4 pre-loads
-            sleep(350);
+            sleep(450);                          // flywheel back up to speed, feeder back down
             feeder.setPosition(1.0);
-            sleep(250);
+            sleep(500);                          // a servo needs ~0.4 s to swing halfway (0.8 s full range)
             feeder.setPosition(0.0);
         }
         flywheel.setPower(0);
