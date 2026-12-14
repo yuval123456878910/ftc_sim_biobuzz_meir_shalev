@@ -402,6 +402,9 @@ class JavaOpModeRunner:
             else:
                 exp[a[0]] = ms
             return ""
+        if op == "I":                              # setLensIntrinsics(fx, fy, cx, cy) of the camera's AprilTag processor
+            self.robot.__dict__.setdefault("cam_intrinsics", {})[a[0]] = (float(a[1]), float(a[3]), float(a[4]))
+            return ""
         if op == "F":
             c = self.robot.comp(a[0])
             fps = float(c.get("fps", 0) or 0) if c else 0.0

@@ -1,6 +1,6 @@
 package org.firstinspires.ftc.robotcore.external.hardware.camera.controls;
 
-/** Lens focus. Accepted, has no effect in the simulator (the picture is always sharp). */
+/** Lens focus. The simulated goBILDA lenses are focused by hand (robot config "Focus (in)"): not supported from code. */
 public interface FocusControl extends CameraControl {
     enum Mode { Unknown, Auto, ContinuousAuto, Macro, Infinity, Fixed }
     Mode getMode();

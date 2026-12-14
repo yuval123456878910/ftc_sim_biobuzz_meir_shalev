@@ -497,12 +497,63 @@ class AprilTagDetection:
 CAM_W, CAM_H = 640, 480          # VisionPortal's usual stream size: sets how many pixels a blur covers
 
 
+# What the FTC SDK uses when it has NO calibration for the camera (no built-in one, no teamwebcamcalibrations.xml,
+# no setLensIntrinsics): the docs only say pose "will be inaccurate". The sim assumes a centered lens and this fx
+# (a built-in Logitech value); change SDK_GUESS_FX if your Driver Station disagrees.
+SDK_GUESS_FX = 578.272
+
+
+def lens(c):
+    """The camera's real lens at 640x480: (fx, cx, cy) in pixels."""
+    fx = (CAM_W / 2) / math.tan(math.radians(float(c.get("fov", 70))) / 2)
+    return fx, CAM_W / 2 + float(c.get("cx_off", 0.0)), CAM_H / 2 + float(c.get("cy_off", 0.0))
+
+
+def code_lens(robot, c):
+    """The lens values the robot code's AprilTag processor computes the pose with: its setLensIntrinsics(...),
+    else the calibration file if installed, else the SDK's guess."""
+    k = getattr(robot, "cam_intrinsics", {}).get(c["name"])
+    if k:
+        return k
+    if c.get("calibration", "installed") == "installed" or float(c.get("fps", 0) or 0) <= 0:
+        return lens(c)
+    return SDK_GUESS_FX, CAM_W / 2, CAM_H / 2
+
+
+def defocus_px(c, dist_in):
+    """Blur (pixels across) of something dist_in away when the lens is focused by hand at focus_in."""
+    s = float(c.get("focus_in", 0) or 0)
+    if s <= 0 or dist_in <= 0:
+        return 0.0
+    a_in = float(c.get("aperture_mm", 1.4)) / 25.4
+    return a_in * lens(c)[0] * abs(1.0 / dist_in - 1.0 / s)
+
+
+def as_code_sees(t, true_k, code_k):
+    """A tag's pose as the code computes it from the picture: the tag lands at a pixel through the real lens,
+    and the code turns that pixel (and the tag's size in pixels) back into a pose with ITS lens values."""
+    fx, cx, cy = true_k
+    gx, gcx, gcy = code_k
+    if abs(fx - gx) < 1e-6 and abs(cx - gcx) < 1e-6 and abs(cy - gcy) < 1e-6:
+        return t
+    X, Y, Z = t["cx"], t["cy"], t["cz"]          # right, forward, up from the camera
+    u, v = cx + fx * X / Y, cy - fx * Z / Y
+    a, b = (u - gcx) / gx, (gcy - v) / gx
+    rng = t["dist"] * gx / fx                    # a tag's size in pixels says its distance
+    Y2 = rng / math.sqrt(1 + a * a + b * b)
+    t = dict(t)
+    t.update(cx=a * Y2, cy=Y2, cz=b * Y2, dist=rng, bearing=math.degrees(math.atan2(-a * Y2, Y2)),
+             elev=math.degrees(math.atan2(b * Y2, Y2)))
+    return t
+
+
 def camera_view(world, robot, c):
     """What a camera sees: its position, view basis and the AprilTags in view (facing it, inside the field
     of view and range, not blocked). Used by the vision API and by the sensor overlay."""
     p, d = robot.comp_world(c)
     fov = math.radians(float(c.get("fov", 70)))
     vfov = 2 * math.atan(math.tan(fov / 2) * CAM_H / CAM_W)      # 4:3 picture, square pixels
+    lfx, lcx, lcy = lens(c)
     rng_max = float(c.get("range", 144))
     yaw = robot.th + math.radians(c.get("yaw", 0))
     # camera basis: forward f, right rgt, up u
@@ -524,7 +575,8 @@ def camera_view(world, robot, c):
         cz = sum(a * b for a, b in zip(v, u))
         if cy <= 0:
             continue
-        if abs(math.atan2(cx, cy)) > fov / 2 or abs(math.atan2(cz, cy)) > vfov / 2:
+        u_px, v_px = lcx + lfx * cx / cy, lcy - lfx * cz / cy        # where it lands in the 640x480 picture
+        if not (0 <= u_px <= CAM_W and 0 <= v_px <= CAM_H):
             continue
         # occlusion by robots / balls in between
         hit = world.raycast(p, (v[0] / dist, v[1] / dist, v[2] / dist), dist - 0.5, ignore_robot=robot)
@@ -536,6 +588,7 @@ def camera_view(world, robot, c):
     return {"pos": p, "f": f, "r": rgt, "u": u, "fov": fov, "vfov": vfov, "range": rng_max, "tags": tags}
 
 
+PICTURES_PER_S = 30.0           # most camera pictures drawn and searched for tags per simulated second
 CAM_PROCESS_S = 0.02             # AprilTag processing time on the Control Hub, per frame
 TAG_SIZE_IN = 3.25
 # Set by the app: renders the picture the robot's camera takes and finds the tags IN THAT PICTURE
@@ -559,6 +612,7 @@ def _cam_capture(world, robot, c):
     exp, readout, px_deg = camera_motion(robot, c)
     vfov = math.degrees(v["vfov"])
     p = v["pos"]
+    true_k, code_k = lens(c), code_lens(robot, c)
     tags, lost, worst = [], 0, 0.0
     for t in v["tags"]:
         rx, ry = t["pos"][0] - p[0], t["pos"][1] - p[1]
@@ -566,9 +620,9 @@ def _cam_capture(world, robot, c):
         # how fast the tag slides across the picture (deg/s, left +): robot turning + driving past it
         rate = math.degrees((rx * -robot.vy - ry * -robot.vx) / d2 - robot.w)
         tag_px = math.degrees(TAG_SIZE_IN / t["dist"]) * px_deg
-        blur = abs(rate) * exp * px_deg
+        blur = abs(rate) * exp * px_deg + defocus_px(c, t["dist"])    # motion smear + out of focus
         worst = max(worst, blur)
-        if blur > 1.5 + 0.15 * tag_px:      # too smeared for the AprilTag decoder
+        if blur > 1.5 + 0.15 * tag_px:      # too blurry for the AprilTag decoder
             lost += 1
             continue
         t = dict(t)
@@ -581,7 +635,7 @@ def _cam_capture(world, robot, c):
             rh = math.hypot(t["cx"], t["cy"])
             b = math.radians(t["bearing"])
             t["cx"], t["cy"] = -rh * math.sin(b), rh * math.cos(b)
-        tags.append(t)
+        tags.append(as_code_sees(t, true_k, code_k))
     lag = exp / 2 + readout / 2 + CAM_PROCESS_S
     return {"t": world.time, "ready": world.time + lag, "tags": tags, "lost": lost, "blur": worst,
             "pose": (robot.x, robot.y, robot.th)}
@@ -597,6 +651,9 @@ def _cam_update(world, robot, c, st):
         src = IMAGE_CAMERA
         if src is not None and src.wants(robot, c):
             src.request(world, robot, c, st)        # the app renders it, finds the tags, then queues the frame
+            # drawing pictures is slow, and a Control Hub can't search 100 frames/s for AprilTags at 640x480
+            # either: at most PICTURES_PER_S pictures are drawn and searched
+            period = max(period, 1.0 / PICTURES_PER_S)
         else:
             st.setdefault("queue", []).append(_cam_capture(world, robot, c))
         nxt = st.get("next", now) + period
@@ -644,6 +701,11 @@ class AprilTagProcessor:
     class Builder:
         def __init__(self):
             self._p = AprilTagProcessor()
+            self._p._lens = None
+
+        def setLensIntrinsics(self, fx, fy, cx, cy):
+            self._p._lens = (float(fx), float(cx), float(cy))
+            return self
 
         def __getattr__(self, name):
             # setDrawAxes(...), setOutputUnits(...), setLensIntrinsics(...) ... all accepted
@@ -683,6 +745,8 @@ class VisionPortal:
         self.camera = camera
         for pr in processors:
             pr._camera = camera
+            if getattr(pr, "_lens", None) and camera is not None:
+                camera._robot.__dict__.setdefault("cam_intrinsics", {})[camera._name] = pr._lens
 
     @staticmethod
     def easyCreateWithDefaults(camera, *processors):
@@ -712,7 +776,10 @@ class VisionPortal:
             return VisionPortal(self._cam, self._procs)
 
     def getCameraControl(self, kind=None):
-        """ExposureControl: setMode("Manual") + setExposure(ms) makes the simulated camera blur less."""
+        """ExposureControl: setMode("Manual") + setExposure(ms) makes the simulated camera blur less.
+        FocusControl: the goBILDA lenses are focused by hand, so the code can't change the focus."""
+        if kind is not None and "Focus" in getattr(kind, "__name__", str(kind)):
+            return FocusControl()
         return ExposureControl(self.camera)
 
     def getFps(self):
@@ -723,6 +790,33 @@ class VisionPortal:
 
     def close(self):
         pass
+
+
+class FocusControl:
+    """The lens is turned by hand (robot config: Focus (in)): the camera has no focus control."""
+    def getMode(self):
+        return "Fixed"
+
+    def setMode(self, mode):
+        return str(mode).endswith("Fixed")
+
+    def isModeSupported(self, mode):
+        return str(mode).endswith("Fixed")
+
+    def isFocusLengthSupported(self):
+        return False
+
+    def setFocusLength(self, f):
+        return False
+
+    def getFocusLength(self):
+        return 0.0
+
+    def getMinFocusLength(self):
+        return 0.0
+
+    def getMaxFocusLength(self):
+        return 0.0
 
 
 class ExposureControl:

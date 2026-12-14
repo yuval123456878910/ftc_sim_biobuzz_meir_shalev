@@ -21,7 +21,12 @@ public final class SimVision {
             this.camera = camera;
             for (VisionProcessor p : processors) {
                 enabled.put(p, true);
-                if (p instanceof AprilTags) ((AprilTags) p).portal = this;
+                if (p instanceof AprilTags) {
+                    AprilTags t = (AprilTags) p;
+                    t.portal = this;
+                    if (t.lens != null) Bridge.call("I", cameraName(), Double.toString(t.lens[0]), Double.toString(t.lens[1]),
+                            Double.toString(t.lens[2]), Double.toString(t.lens[3]));
+                }
             }
         }
         String cameraName() { return camera instanceof WebcamName ? ((WebcamName) camera).getDeviceName() : ""; }
@@ -90,17 +95,16 @@ public final class SimVision {
         public boolean setGain(int g) { gain = Math.max(0, Math.min(255, g)); return true; }
     }
 
+    /** The goBILDA lenses are turned by hand (robot config: Focus (in)): no focus control from code. */
     static class Focus implements FocusControl {
-        Mode mode = Mode.ContinuousAuto;
-        double length = 0;
-        public Mode getMode() { return mode; }
-        public boolean setMode(Mode m) { mode = m; return true; }
-        public boolean isModeSupported(Mode m) { return m != Mode.Unknown; }
+        public Mode getMode() { return Mode.Fixed; }
+        public boolean setMode(Mode m) { return m == Mode.Fixed; }
+        public boolean isModeSupported(Mode m) { return m == Mode.Fixed; }
         public double getMinFocusLength() { return 0; }
-        public double getMaxFocusLength() { return 250; }
-        public double getFocusLength() { return length; }
-        public boolean setFocusLength(double f) { length = f; return true; }
-        public boolean isFocusLengthSupported() { return true; }
+        public double getMaxFocusLength() { return 0; }
+        public double getFocusLength() { return 0; }
+        public boolean setFocusLength(double f) { return false; }
+        public boolean isFocusLengthSupported() { return false; }
     }
 
     static class WhiteBalance implements WhiteBalanceControl {
@@ -132,6 +136,7 @@ public final class SimVision {
         public DistanceUnit distUnit = DistanceUnit.INCH;
         public AngleUnit angleUnit = AngleUnit.DEGREES;
         public boolean cameraPoseSet = false;
+        public double[] lens = null;        // setLensIntrinsics(fx, fy, cx, cy)
         Portal portal;
         double lastTime = -1;
 

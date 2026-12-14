@@ -170,6 +170,22 @@ Overlays are recorded into replays and replay files.
 - Vsync off.
 - Main Controller, plugged in: 60 fps driving and 58 fps shooting, at real time. On battery it was 4-8 fps; now 29 fps driving and 23 fps shooting.
 
+
+### 17. Lens focus, FOV and calibration, like the team's real camera
+- Webcam 1 on the team robot is now the **Global Shutter 100 FPS** camera (OV9782).
+- Its lens comes from goBILDA's calibration file:
+  - at 640x480 the FOV is 60.8°, not 70°;
+  - the optical center is 31 px right of and 17 px above the middle.
+- **Focus (in):** the lens is focused by hand, so tags away from that distance blur and far ones are lost.
+  - Test bench → Camera has Lens focus −/+ to focus while watching the picture.
+  - `FocusControl` says "not supported", like a manual lens.
+- **Calibration installed / not installed:**
+  - This camera isn't in the SDK's built-in list.
+  - Without goBILDA's calibration file (or `setLensIntrinsics`), your code's distance reads about 6 % long and the bearing is about 3° off. Your Main Controller now reads 4.87 ft for a tag 4.6 ft away.
+  - `setLensIntrinsics` now works in Java and Python.
+- Test bench → Camera shows what the code gets next to the real distance and bearing.
+- At most 30 pictures a second are searched for tags, even with the 100 fps camera.
+
 ---
 
 ## Team code (FTC-Meir-Shalev), written by the team

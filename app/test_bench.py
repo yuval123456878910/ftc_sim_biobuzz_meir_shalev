@@ -227,6 +227,18 @@ class TestBench:
         Cycle(g, x, y, 0.32, list(modes), next(k for k, v in modes.items() if v == rc.mode),
               lambda v: setattr(rc, "mode", modes[v]), h=0.026, prefix="Tags: ")
         y -= 0.032
+        c = self._cam()
+        if c is not None and float(c.get("fps", 0) or 0) > 0:
+            # turn the lens by hand while watching the picture, like on the Driver Station stream
+            label(g, "Lens focus", x, y - 0.004, 0.6)
+            button(g, "-", x + 0.085, y, 0.03, 0.026, on_click=lambda: self.turn_focus(-1), text_size=0.8)
+            self._note(g, x + 0.12, y - 0.004, "focus", 0.6, color.white)
+            button(g, "+", x + 0.2, y, 0.03, 0.026, on_click=lambda: self.turn_focus(+1), text_size=0.8)
+            Cycle(g, x + 0.235, y, 0.085, ["calib", "no calib"],
+                  "calib" if c.get("calibration", "installed") == "installed" else "no calib",
+                  lambda v, c=c: c.__setitem__("calibration", "installed" if v == "calib" else "not installed"),
+                  h=0.026)
+            y -= 0.032
         self._note(g, x, y, "dets", 0.55, color.rgb(0.6, 1, 0.6))
         y -= 0.085
         label(g, "Test tag in front of the camera", x, y, 0.62, color.rgb(1, 0.85, 0.3))
@@ -343,6 +355,17 @@ class TestBench:
         self.app.status("The robot is empty")
 
     # ------------------------------------------------------------------ actions: camera
+    FOCUS_STEPS = [0, 6, 8, 10, 12, 16, 20, 24, 30, 36, 42, 48, 60, 72, 96, 120, 144]
+
+    def turn_focus(self, step):
+        c = self._cam()
+        if c is None:
+            return
+        cur = float(c.get("focus_in", 0) or 0)
+        steps = self.FOCUS_STEPS
+        i = min(range(len(steps)), key=lambda k: abs(steps[k] - cur))
+        c["focus_in"] = float(steps[max(0, min(len(steps) - 1, i + step))])
+
     def _cam(self):
         return self.app.robot.comp(self.cam_name) if self.cam_name else None
 
@@ -596,8 +619,11 @@ class TestBench:
         exp = f"{exp_code:.0f} ms (set by your code)" if exp_code is not None else f"{c.get('exposure_ms', 0):.0f} ms"
         fps = float(c.get("fps", 0) or 0)
         d["cam_info"].text = (f"{c.get('model', 'ideal')}: {fps:.0f} fps, {c.get('shutter', 'global')} shutter,\n"
-                              f"FOV {c.get('fov', 70):.0f} deg, exposure {exp}. 640x480 picture."
+                              f"FOV {c.get('fov', 70):.1f} deg, exposure {exp}. 640x480 picture."
                               if fps > 0 else f"ideal camera, FOV {c.get('fov', 70):.0f} deg. 640x480 picture.")
+        if "focus" in d:
+            f = float(c.get("focus_in", 0) or 0)
+            d["focus"].text = f"{f:.0f} in" if f > 0 else "sharp"
         if pv is None:
             d["dets"].text = "(waiting for the first picture...)"
             return
@@ -605,9 +631,17 @@ class TestBench:
             img = tag_detect.draw(pv["img"], pv["dets"])
             self._tex.setRamImageAs(img[::-1].tobytes(), "RGB")
         if pv["dets"]:
-            d["dets"].text = "Found in the picture:\n" + "\n".join(
-                f"tag {t['id']}: {t['range'] / 12:.1f} ft, bearing {t['bearing']:+.1f}, elev {t['elevation']:+.1f}"
-                for t in pv["dets"][:4])
+            # what the code computes (its calibration) next to the real distance / bearing
+            from sim.hardware import camera_view
+            real = {t["id"]: t for t in camera_view(self.app.world, self.app.robot, c)["tags"]}
+            lines = []
+            for t in pv["dets"][:4]:
+                s = f"tag {t['id']}: {t['range'] / 12:.2f} ft, bearing {t['bearing']:+.1f}"
+                if t["id"] in real:
+                    rt = real[t["id"]]
+                    s += f"  (real {rt['dist'] / 12:.2f} ft, {rt['bearing']:+.1f})"
+                lines.append(s)
+            d["dets"].text = "Your code gets:\n" + "\n".join(lines)
         else:
             d["dets"].text = "No tags found in the picture."
 

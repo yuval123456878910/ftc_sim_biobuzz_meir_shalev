@@ -151,12 +151,17 @@
       ],
       "yaw": 180.0,
       "pitch": 15.0,
-      "fov": 70.0,
+      "fov": 60.8,
       "range": 144.0,
-      "model": "goBILDA rolling 30fps",
-      "fps": 30.0,
-      "exposure_ms": 15.0,
-      "shutter": "rolling"
+      "model": "goBILDA global 100fps",
+      "fps": 100.0,
+      "exposure_ms": 4.0,
+      "shutter": "global",
+      "cx_off": 30.6,
+      "cy_off": -16.85,
+      "focus_in": 48.0,
+      "aperture_mm": 1.4,
+      "calibration": "not installed"
     },
     {
       "type": "intake",
@@ -197,5 +202,5 @@
       "shot_slowdown": 0.15
     }
   ],
-  "notes": "Made from the team's code (FTC-Meir-Shalev/TeamCode). Names and directions match controller/auto.java, auto/AutoDrive.java, sensors/WallDistance.java and shooting/aiming/LimelightTarget.java. Geometry is the goBILDA StarterBot. Measure and fix: camera (Webcam 1) and distance sensor positions."
+  "notes": "Made from the team's code (FTC-Meir-Shalev/TeamCode). Names and directions match controller/auto.java, auto/AutoDrive.java, sensors/WallDistance.java and shooting/aiming/CameraTarget.java. Geometry is the goBILDA StarterBot. Measure and fix: camera (Webcam 1) and distance sensor positions."
 }

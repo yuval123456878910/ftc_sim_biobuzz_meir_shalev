@@ -1,6 +1,6 @@
 """The robot camera's picture: renders the field from where the camera is mounted on the robot (its position,
 yaw, pitch and field of view from the robot config) into a hidden 640x480 picture, makes it look like a real camera
-(motion blur, rolling-shutter skew) and finds the AprilTags IN THAT PICTURE with OpenCV (sim/tag_detect.py).
+(lens focus, motion blur, rolling-shutter skew) and finds the AprilTags IN THAT PICTURE with OpenCV (sim/tag_detect.py).
 
 The robot code's AprilTagProcessor gets exactly these detections; the Test bench shows the same picture.
 """
@@ -18,6 +18,7 @@ from sim import hardware as H
 from sim import tag_detect as T
 
 W, H_PX = H.CAM_W, H.CAM_H
+NEAR, FAR = 0.5, 600.0
 MAIN_MASK = BitMask32.bit(0)       # what the screen camera draws
 ROBOT_CAM_MASK = BitMask32.bit(1)  # what robot cameras draw (overlays and labels are hidden from them)
 
@@ -41,7 +42,8 @@ class _Rig:
         self.buf.setSort(-50)
         self.buf.setClearColor(window.color)
         self.lens = PerspectiveLens()
-        self.lens.setNearFar(0.5, 600)
+        self.lens.setNearFar(NEAR, FAR)
+        self.lens.setFilmSize(W, H_PX)                   # film in pixels: focal length and offset in pixels too
         self.np = b.makeCamera(self.buf, lens=self.lens, camName="robot camera")
         self.np.reparentTo(scene)
         self.np.node().setCameraMask(ROBOT_CAM_MASK)
@@ -57,8 +59,9 @@ class _Rig:
         u = (f[1] * rgt[2] - f[2] * rgt[1], f[2] * rgt[0] - f[0] * rgt[2], f[0] * rgt[1] - f[1] * rgt[0])
         if u[2] < 0:
             u = tuple(-v for v in u)
-        hfov = float(c.get("fov", 70))
-        self.lens.setFov(hfov, T.vfov_deg(W, H_PX, hfov))
+        fx, cx, cy = H.lens(c)                            # the real lens: focal length and where its center falls
+        self.lens.setFocalLength(fx)
+        self.lens.setFilmOffset(W / 2 - cx, cy - H_PX / 2)
         V = _v
         self.np.setPos(V(*p))
         self.np.lookAt(V(p[0] + f[0], p[1] + f[1], p[2] + f[2]), V(*u) - V(0, 0, 0))
@@ -82,6 +85,29 @@ class _Rig:
         b = _base()
         self.np.removeNode()
         b.graphicsEngine.removeWindow(self.buf)
+
+
+def _tag_box(view, t, lens):
+    """Where a tag (with its white margin) lands in the picture: (x0, y0, x1, y1) pixels, or None."""
+    fx, cx, cy = lens
+    p, f, rgt, u = view["pos"], view["f"], view["r"], view["u"]
+    tp, tn = t["pos"], t["normal"]
+    side = (1.0, 0.0, 0.0) if abs(tn[0]) < 0.9 else (0.0, 1.0, 0.0)          # two directions in the tag's plane
+    d = sum(a * b for a, b in zip(side, tn))
+    side = [a - d * b for a, b in zip(side, tn)]
+    n = math.sqrt(sum(a * a for a in side)) or 1.0
+    side = [a / n for a in side]
+    up = [tn[1] * side[2] - tn[2] * side[1], tn[2] * side[0] - tn[0] * side[2], tn[0] * side[1] - tn[1] * side[0]]
+    h = H.TAG_SIZE_IN * 10 / 8 / 2
+    us, vs = [], []
+    for a, b in ((1, 1), (1, -1), (-1, 1), (-1, -1)):
+        q = [tp[i] + h * (a * side[i] + b * up[i]) - p[i] for i in range(3)]
+        Y = sum(x * y for x, y in zip(q, f))
+        if Y <= 0.1:
+            return None
+        us.append(cx + fx * sum(x * y for x, y in zip(q, rgt)) / Y)
+        vs.append(cy - fx * sum(x * y for x, y in zip(q, u)) / Y)
+    return min(us), min(vs), max(us), max(vs)
 
 
 def _v(x, y, z):
@@ -127,7 +153,7 @@ class RobotCamera:
             c = r.comp(name)
             fps = float(c.get("fps", 0) or 0) if c else 0.0
             if fps > 0 and self.wants(r, c):
-                best = min(best or 1e9, max(1.0 / fps, 1.0 / 30))   # >30 pictures/s is too slow to draw
+                best = min(best or 1e9, max(1.0 / fps, 1.0 / H.PICTURES_PER_S))
         return best
 
     @staticmethod
@@ -173,7 +199,9 @@ class RobotCamera:
             rate = math.degrees(r.w)                       # camera turning left -> picture slides right
             rig.meta = {"robot": r, "c": c, "st": st, "t": self.app.world.time, "pose": (r.x, r.y, r.th),
                         "blur": abs(rate) * exp * px_deg, "shear": rate * px_deg * readout,
-                        "lag": exp / 2 + readout / 2 + H.CAM_PROCESS_S}
+                        "lag": exp / 2 + readout / 2 + H.CAM_PROCESS_S,
+                        "focus": float(c.get("focus_in", 0) or 0),
+                        "code_lens": H.code_lens(r, c)}
             rig.render()
 
     def _process(self, rig, name):
@@ -188,16 +216,26 @@ class RobotCamera:
         known = {}
         for tid, tp, tn in self.app.world.all_tags():
             known.setdefault(tid, []).append((tp, tn))
-        seen_geo = {t["id"] for t in H.camera_view(self.app.world, r, c)["tags"]} if st is not None else set()
+        view = H.camera_view(self.app.world, r, c)
+        seen_geo = {t["id"] for t in view["tags"]} if st is not None else set()
+        # lens focus: each tag in view is blurred by how far it is from the distance the lens is focused at
+        spots = [(box, H.defocus_px(c, t["dist"])) for t in view["tags"]
+                 for box in [_tag_box(view, t, H.lens(c))] if box] if m["focus"] > 0 else []
         self.busy.add(name)
-        self.pool.submit(self._detect, name, img, m, float(c.get("fov", 70)), known, seen_geo)
+        self.pool.submit(self._detect, name, img, spots, m, known, seen_geo)
 
-    def _detect(self, name, img, m, fov, known, seen_geo):
-        """Worker thread: blur / skew the picture like the real camera, find the tags, hand the frame over."""
+    def _detect(self, name, img, spots, m, known, seen_geo):
+        """Worker thread: focus blur, motion blur and skew like the real camera, then find the tags with the lens
+        values the robot CODE uses (its calibration), hand the frame over."""
         try:
             st = m["st"]
-            pic = T.degrade(img, m["blur"], m["shear"])
-            dets = T.detect(pic, fov, H.TAG_SIZE_IN)
+            def camera_like(p):        # the lens focus, then motion blur / rolling-shutter skew
+                p = T.defocus_spots(p, spots)
+                return T.degrade(p, m["blur"], m["shear"])
+            # the tags are searched in the gray picture (like the SDK); color only for the Test bench to show
+            pic_gray = camera_like(T.cv2.cvtColor(img, T.cv2.COLOR_RGB2GRAY))
+            dets = T.detect(pic_gray, m["code_lens"], H.TAG_SIZE_IN)
+            pic = camera_like(img) if self.want_preview == name else None
             tags = []
             for d in dets:
                 cands = known.get(d["id"])

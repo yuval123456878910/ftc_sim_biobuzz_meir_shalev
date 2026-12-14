@@ -17,7 +17,8 @@ public abstract class AprilTagProcessor implements VisionProcessor {
         final SimVision.AprilTags p = new SimVision.AprilTags();
         public Builder setTagLibrary(AprilTagLibrary lib) { p.library = lib; return this; }
         public Builder setTagFamily(TagFamily f) { return this; }
-        public Builder setLensIntrinsics(double fx, double fy, double cx, double cy) { return this; }
+        /** The pose is computed with these lens values (pixels at the stream resolution) instead of the calibration. */
+        public Builder setLensIntrinsics(double fx, double fy, double cx, double cy) { p.lens = new double[]{fx, fy, cx, cy}; return this; }
         public Builder setDrawAxes(boolean b) { return this; }
         public Builder setDrawCubeProjection(boolean b) { return this; }
         public Builder setDrawTagOutline(boolean b) { return this; }

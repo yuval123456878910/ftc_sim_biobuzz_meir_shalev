@@ -131,14 +131,42 @@ default, so your code reverses the left motors), `"right"`, or `"none"`. Match w
 
 **Real webcams:** in the Components tab, a camera's **Model** picks a real camera.
 - *goBILDA rolling 30fps* is the Rolling Shutter USB Camera (Sony IMX179).
-- *goBILDA global 100fps* is the Global Shutter USB Camera.
+- *goBILDA global 100fps* is the Global Shutter USB Camera (OmniVision OV9782, SKU 3122-0004-0001). The team robot uses this one.
 - *ideal* keeps the old instant, blur-free camera.
+
+**Lens, focus and calibration (the real problems).** Each goBILDA preset uses the lens from goBILDA's calibration file (`3122-0004-0001_calibrations.zip`).
+
+At 640x480:
+
+| Camera | fx (px) | Optical center (px) | Horizontal FOV |
+|---|---|---|---|
+| Global shutter | 545.6 | (350.6, 223.2), 31 px right of and 17 px above the picture center | 60.8° |
+| Rolling shutter | 482.0 | | 67.2° |
+
+The 70° goBILDA lists for the global shutter camera is the full 1280x800 picture; 640x480 crops the sides.
+
+The camera picture is drawn through that lens, including the off-center optical axis. Three settings in the Components tab:
+- **Focus (in)** is the distance the lens is focused at. Both goBILDA lenses are turned by hand, so the code can't change it: `FocusControl` reports *not supported*.
+  - A tag nearer or farther than that distance is blurred: the blur circle = lens opening x focal length x |1/distance - 1/focus|.
+  - A badly focused lens loses far tags first. For example, focused at 6 in, a tag 8 ft away is not found at all, and one at 4 ft reads 4.2-4.5 ft.
+  - 0 = always sharp. The preset is 48 in.
+  - **Test bench → Camera → Lens focus −/+** turns the lens while you watch the picture, like focusing on the Driver Station stream.
+- **Calibration:** whether the robot code's AprilTag processor knows this lens.
+  - The global shutter camera is **not** in the SDK's built-in list. Its calibration only arrives through goBILDA's `teamwebcamcalibrations.xml` on the Control Hub, or `setLensIntrinsics(fx, fy, cx, cy)` in code.
+  - *not installed* (the preset): the code's pose math uses a centered lens with fx 578.272 (`SDK_GUESS_FX` in `sim/hardware.py`). The FTC docs only say the pose "will be inaccurate" without calibration, and don't give the SDK's fallback numbers, so this value is a guess.
+  - Result: ranges read about 6 % long (4 ft reads 4.3 ft) and the bearing is about 3° off, because the real optical center is not in the middle.
+  - *installed*: the code gets the true values.
+  - `setLensIntrinsics(...)` in the code always wins.
+  - **Test bench → Camera** shows what your code gets next to the real distance and bearing.
+- **FOV:** the horizontal field of view at 640x480.
+
+PtzControl has no zoom (min = max = 100), like the real camera.
 
 **Tags are found in the camera's picture.** For a real camera model, the simulator draws what that camera sees: from where it is mounted on the robot, with its yaw, pitch and field of view, at 640x480. The HIVE tags are real AprilTag 36h11 codes (IDs 30-45). OpenCV then looks for the tags in that picture and works out their pose from the tag corners, like the VisionPortal does on the robot. Your code's `getDetections()` gets exactly what was found. A tag that is too small, too steep, half hidden or blurred is simply not found. The **Test bench → Camera** tab shows the same picture.
 
 A real camera only gets a new picture every 1/fps seconds, and the code sees it ~20-50 ms late (exposure plus AprilTag processing). While the robot turns, the picture is smeared for the exposure time before the tags are searched. A **rolling shutter** reads the rows top to bottom over ~0.9 of a frame, so the picture of a turning robot is also skewed, which shifts the bearing and the tag's angle.
 
-Drawing the camera's picture is slow, so by default it is only drawn **while shooting**: while a launcher's flywheel motor is running (spinning up, aiming, firing). The rest of the time, tags are checked with geometry (in view, facing the camera, not blocked), with the same frame rate, delay and blur rules. While the picture is used, the simulation never runs further than one camera frame per screen frame. On a slow PC it goes into slow motion instead of skipping camera pictures, and returns to full speed when you stop shooting. More than 30 pictures per second are not drawn; the 100 fps camera gets at most 30. **Test bench → Camera → Tags** switches between *picture while shooting*, *picture always* and *geometry only (fastest)*. A laptop on battery is much slower, so plug it in. The *ideal* camera model always uses geometry, with no picture. Exposure comes from the robot config (**Exposure (ms)**) unless the code sets it with `portal.getCameraControl(ExposureControl.class)` (`setMode(Manual)` + `setExposure`). `GainControl`, `FocusControl`, `WhiteBalanceControl` and `PtzControl` are accepted but change nothing. With **Overlays → sensors** on, the camera label shows how old the frame is and how many tags in view were not found. FOV for both presets is 70°; goBILDA doesn't list it for the rolling-shutter camera, so measure yours and set **FOV**.
+Pictures are drawn and searched at most 30 times a second (`PICTURES_PER_S`), even for the 100 fps camera; a Control Hub can't search 100 frames a second for AprilTags at 640x480 either. Drawing the camera's picture is slow, so by default it is only drawn **while shooting**: while a launcher's flywheel motor is running (spinning up, aiming, firing). The rest of the time, tags are checked with geometry (in view, facing the camera, not blocked), with the same frame rate, delay and blur rules. While the picture is used, the simulation never runs further than one camera frame per screen frame. On a slow PC it goes into slow motion instead of skipping camera pictures, and returns to full speed when you stop shooting. More than 30 pictures per second are not drawn; the 100 fps camera gets at most 30. **Test bench → Camera → Tags** switches between *picture while shooting*, *picture always* and *geometry only (fastest)*. A laptop on battery is much slower, so plug it in. The *ideal* camera model always uses geometry, with no picture. Exposure comes from the robot config (**Exposure (ms)**) unless the code sets it with `portal.getCameraControl(ExposureControl.class)` (`setMode(Manual)` + `setExposure`). `GainControl`, `FocusControl`, `WhiteBalanceControl` and `PtzControl` are accepted but change nothing. With **Overlays → sensors** on, the camera label shows how old the frame is and how many tags in view were not found. FOV for both presets is 70°; goBILDA doesn't list it for the rolling-shutter camera, so measure yours and set **FOV**.
 
 **Limelight 3A:** add a camera (Webcam) device with the Limelight's name; `hardwareMap.get(Limelight3A.class, name)`
 then returns a simulated Limelight. If the name is missing, or the device has another type (for example a distance sensor),

@@ -19,7 +19,7 @@ COMPONENT_DEFAULTS = {
     "distance": {"pitch": 0.0, "max_range": 78.0},
     "color": {"pitch": -90.0},
     "camera": {"pitch": 20.0, "fov": 70.0, "range": 144.0, "model": "ideal", "fps": 0.0, "exposure_ms": 0.0,
-               "shutter": "global"},
+               "shutter": "global", "focus_in": 0.0, "calibration": "installed"},
     "touch": {},
     "imu": {},
     "odometry": {},
@@ -37,8 +37,17 @@ COMPONENT_DEFAULTS = {
 # another (top to bottom, ~0.9 of a frame), so a turning robot sees tags shifted and skewed.
 CAMERA_MODELS = {
     "ideal": {"fps": 0.0, "exposure_ms": 0.0, "shutter": "global"},
-    "goBILDA rolling 30fps": {"fov": 70.0, "fps": 30.0, "exposure_ms": 15.0, "shutter": "rolling"},
-    "goBILDA global 100fps": {"fov": 70.0, "fps": 100.0, "exposure_ms": 4.0, "shutter": "global"},
+    # Lenses from goBILDA's calibration file (3122-0004-0001_calibrations.zip, teamwebcamcalibrations.xml), 640x480:
+    #   global shutter (OV9782, USB 0x0C45:0x0366): fx 545.584, principal point (350.588, 223.150) -> 60.8 deg wide
+    #   (the 70 deg goBILDA lists is the full 1280x800 picture; 640x480 crops the sides).
+    #   rolling shutter (USB 0x0BDA:0x5805, the SDK's built-in goBILDA calibration): fx 481.985, (334.203, 241.948).
+    # cx_off / cy_off: where the lens center falls, in pixels from the picture center (right +, down +).
+    # Both lenses are focused BY HAND (focus_in: the distance it is sharp at; 0 = always sharp).
+    # aperture_mm: lens opening (focal length / f-number), sets how fast things blur away from focus_in.
+    "goBILDA rolling 30fps": {"fov": 67.2, "cx_off": 14.2, "cy_off": 1.9, "fps": 30.0, "exposure_ms": 15.0,
+                              "shutter": "rolling", "focus_in": 48.0, "aperture_mm": 1.4, "calibration": "installed"},
+    "goBILDA global 100fps": {"fov": 60.8, "cx_off": 30.6, "cy_off": -16.85, "fps": 100.0, "exposure_ms": 4.0,
+                              "shutter": "global", "focus_in": 48.0, "aperture_mm": 1.4, "calibration": "not installed"},
     "custom": {},
 }
 

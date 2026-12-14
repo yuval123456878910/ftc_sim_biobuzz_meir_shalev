@@ -17,7 +17,7 @@ from .model_loader import SUPPORTED
 from .widgets import BTN, BTN_GO, BTN_ON, BTN_STOP, Cycle, Group, NumberRow, button, label, panel, text_input
 
 NUM_PARAMS = {  # key: (caption, step, fmt)
-    "fov": ("FOV (deg)", 5, "{:.0f}"), "range": ("Range (in)", 6, "{:.0f}"), "max_range": ("Max range (in)", 6, "{:.0f}"),
+    "fov": ("FOV (deg)", 1, "{:.1f}"), "focus_in": ("Focus (in, 0 = sharp)", 6, "{:.0f}"), "range": ("Range (in)", 6, "{:.0f}"), "max_range": ("Max range (in)", 6, "{:.0f}"),
     "width": ("Width (in)", 0.5, "{:.1f}"), "capacity": ("Capacity (balls)", 1, "{:.0f}"),
     "max_speed": ("Exit speed (in/s)", 10, "{:.0f}"), "pitch_min": ("Hood min pitch", 5, "{:.0f}"),
     "pitch_max": ("Hood max pitch", 5, "{:.0f}"), "max_rpm": ("Max RPM", 10, "{:.0f}"),
@@ -197,10 +197,14 @@ class Editor:
                 Cycle(g, x + 0.17, y, 0.22, ["global", "rolling"], c.get("shutter", "global"),
                       lambda v, c=c: (c.__setitem__("shutter", v), c.__setitem__("model", "custom"), self.build()))
                 y -= 0.036
+                label(g, "Calibration", x, y - 0.006, 0.7)
+                Cycle(g, x + 0.17, y, 0.22, ["installed", "not installed"], c.get("calibration", "installed"),
+                      lambda v, c=c: (c.__setitem__("calibration", v), self._apply(False)))
+                y -= 0.036
             for key, (cap, step, fmt) in NUM_PARAMS.items():
                 if key in COMPONENT_DEFAULTS.get(c["type"], {}):
                     def setter(v, key=key, c=c):
-                        c[key] = max(0.0, v) if key in ("fps", "exposure_ms") else v
+                        c[key] = max(0.0, v) if key in ("fps", "exposure_ms", "focus_in") else v
                         if c["type"] == "camera" and key in ("fov", "fps", "exposure_ms"):
                             c["model"] = "custom"
                         self._apply(True)

@@ -76,8 +76,33 @@ def degrade(img, blur_px=0.0, shear_px=0.0):
     return out
 
 
-def detect(img, hfov_deg, tag_size=3.25):
-    """Find 36h11 tags in an RGB (or gray) picture. Returns a list of dicts with the FTC ftcPose values:
+def defocus_spots(img, spots):
+    """Lens out of focus: blur each spot (x0, y0, x1, y1 pixels) by its blur circle (pixels across).
+    Used on the tags in view, each blurred by its own distance from the lens focus (thin-lens model)."""
+    if not spots:
+        return img
+    out = img.copy()
+    h, w = img.shape[:2]
+    for (x0, y0, x1, y1), coc in spots:
+        if coc < 0.7:
+            continue
+        sigma = coc / 2.4                                   # blur circle -> gaussian
+        pad = int(3 * sigma) + 3
+        a, b = max(0, int(x0) - pad), max(0, int(y0) - pad)
+        c, d = min(w, int(x1) + pad + 1), min(h, int(y1) + pad + 1)
+        if c - a < 2 or d - b < 2:
+            continue
+        # blur a bigger window so the edge of the spot blends; paste back only the spot itself (+ a little)
+        A, B = max(0, a - pad), max(0, b - pad)
+        C, D = min(w, c + pad), min(h, d + pad)
+        blurred = cv2.GaussianBlur(img[B:D, A:C], (0, 0), sigma)
+        out[b:d, a:c] = blurred[b - B:d - B, a - A:c - A]
+    return out
+
+
+def detect(img, lens, tag_size=3.25):
+    """Find 36h11 tags in an RGB (or gray) picture. lens: (fx, cx, cy) in pixels (what the code's calibration
+    says), or a horizontal FOV in degrees (centered lens). Returns a list of dicts with the FTC ftcPose values:
     x (right), y (forward), z (up) in inches, range, bearing (left +, deg), elevation (up +, deg),
     plus id, corners (pixels) and center (pixels)."""
     gray = img if img.ndim == 2 else cv2.cvtColor(img, cv2.COLOR_RGB2GRAY)
@@ -85,7 +110,11 @@ def detect(img, hfov_deg, tag_size=3.25):
     corners, ids, _ = _get_detector().detectMarkers(gray)
     if ids is None:
         return []
-    K = intrinsics(w, h, hfov_deg)
+    if isinstance(lens, (tuple, list)):
+        fx, cx, cy = lens
+        K = np.array([[fx, 0, cx], [0, fx, cy], [0, 0, 1]], np.float64)
+    else:
+        K = intrinsics(w, h, lens)
     s = tag_size / 2
     obj = np.array([[-s, s, 0], [s, s, 0], [s, -s, 0], [-s, -s, 0]], np.float64)   # IPPE_SQUARE order
     out = []
