@@ -63,7 +63,7 @@ class Hive:
         for side in (+1, -1):
             ids = G.APRILTAG_IDS[(self.alliance, side)]
             ly = side * (G.CELL_GAP_HALF + G.CELL_LEN / 2)
-            lz = G.CELL_AXIS_UP - G.CELL_HEIGHT / 2 - 0.05
+            lz = G.CELL_AXIS_UP - G.CELL_HEIGHT / 2 - G.TAG_BELOW_CELL
             for i, tid in enumerate(ids):
                 lx = (i - 1.5) * 4.4
                 p = self.to_world(lx, ly, lz)
@@ -99,6 +99,7 @@ class World:
         self.recorder = None      # sim.report.Recorder: notes shots, intakes, bumps for the run report
         self.referee = None       # sim.referee.Referee: calls fouls (set by the Match)
         self.n = 0
+        self.test_tags = []       # Test bench: extra AprilTags (id, pos, normal); kept when the field resets
         self.reset_field()
 
     # ------------------------------------------------------------------ setup
@@ -798,6 +799,21 @@ class World:
                 if t is not None and t < best:
                     best = t
         return best if best < max_dist else None
+
+    def all_tags(self):
+        """Every AprilTag on the field: (id, position, face direction)."""
+        out = []
+        for h in self.hives.values():
+            out.extend(h.tag_poses())
+        out.extend(self.test_tags)
+        return out
+
+    def spawn_ball(self, kind, x, y, z=None):
+        """Test bench: put a new ball on the field (at rest)."""
+        b = self._new_ball(kind)
+        self.pos[b] = (x, y, self.radius[b] if z is None else z)
+        self.vel[b] = (0.0, 0.0, 0.0)
+        return b
 
     def ball_near(self, p, radius):
         """Index of a ball whose surface is within `radius` of point p (free or in a flower/cell)."""

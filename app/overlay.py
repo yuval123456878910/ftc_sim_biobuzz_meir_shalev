@@ -30,6 +30,11 @@ def _set_lines(e, verts, cols):
     e.model.generate()
 
 
+def hide_from_robot_cameras(e):
+    from .robot_camera import hide_from_robot_cameras as hide
+    hide(e)
+
+
 class Overlay:
     def __init__(self):
         self.lines = _line_entity(3)
@@ -44,6 +49,8 @@ class Overlay:
         self.ghost_label = Text(parent=self.ghost, text="", scale=120, origin=(0, 0), billboard=True,
                                 color=color.white)
         self.ghost.enabled = False
+        for e in (self.lines, self.trail, self.ghost):
+            hide_from_robot_cameras(e)
         # live trail points
         self.real_pts, self.ghost_pts = [], []
 
@@ -57,6 +64,7 @@ class Overlay:
         labels = labels or []
         while len(self.labels) < len(labels):
             self.labels.append(Text(parent=scene, text="", scale=100, origin=(0, 0), billboard=True))
+            hide_from_robot_cameras(self.labels[-1])
         for i, t in enumerate(self.labels):
             if i < len(labels):
                 x, y, z, txt, c = labels[i]

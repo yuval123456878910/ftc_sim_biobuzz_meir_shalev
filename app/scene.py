@@ -6,9 +6,11 @@ from ursina.models.procedural.cylinder import Cylinder
 from ursina.shaders import lit_with_shadows_shader, unlit_shader
 
 from sim import geometry as G
+from panda3d.core import BitMask32
 from sim.world import HELD, STAGED
 
 LIT = lit_with_shadows_shader
+ROBOT_CAM_MASK = BitMask32.bit(1)   # robot cameras' pictures (app/robot_camera.py)
 
 
 def V(x, y, z=0.0):
@@ -22,6 +24,35 @@ def box(parent=None, pos=(0, 0, 0), size=(1, 1, 1), col=color.gray, shader=LIT, 
         kwargs["parent"] = parent
     kwargs.update(kw)
     return Entity(**kwargs)
+
+
+_TAG_TEX = {}
+
+
+def tag_texture(tag_id):
+    """Texture of a real AprilTag 36h11 code (black square + white margin), or None without OpenCV."""
+    if tag_id not in _TAG_TEX:
+        from sim import tag_detect
+        tex = None
+        if tag_detect.available():
+            from PIL import Image
+            from ursina import Texture
+            tex = Texture(Image.fromarray(tag_detect.tag_image(tag_id, 16, 1)))
+        _TAG_TEX[tag_id] = tex
+    return _TAG_TEX[tag_id]
+
+
+def tag_entity(parent, tag_id, pos, normal, up):
+    """A flat AprilTag at field point pos (in the parent's frame), its printed side facing `normal`.
+    The black square is G.APRILTAG_SIZE wide; the white margin around it is one code cell."""
+    tex = tag_texture(tag_id)
+    size = G.APRILTAG_SIZE * 10 / 8
+    kw = {"parent": parent} if parent is not None else {}
+    e = Entity(model="quad", position=V(*pos), scale=size, shader=unlit_shader,
+               texture=tex, color=color.white if tex else color.light_gray, **kw)
+    p, n, u = V(*pos), V(*normal), V(*up)
+    e.lookAt(p - n, u)              # quad's printed side faces -forward, so forward = -normal
+    return e
 
 
 def beam(a, b, thick=0.6, col=color.gray, parent=None):
@@ -66,10 +97,10 @@ class FieldView:
             c = -60 + 24 * i
             for y in (-out, out):                      # A..F along the audience wall and the back wall
                 Text(parent=self.root, text="ABCDEF"[i], position=V(c, y, 0.15), rotation=(90, 0, 0),
-                     origin=(0, 0), scale=340, color=col)
+                     origin=(0, 0), scale=340, color=col).hide(ROBOT_CAM_MASK)  # field letters are only a screen aid
             for x in (-out, out):                      # 1..6 along the red and blue walls
                 Text(parent=self.root, text=str(i + 1), position=V(x, c, 0.15), rotation=(90, 0, 0),
-                     origin=(0, 0), scale=340, color=col)
+                     origin=(0, 0), scale=340, color=col).hide(ROBOT_CAM_MASK)  # field letters are only a screen aid
 
     def _build_static(self):
         r = self.root
@@ -161,10 +192,9 @@ class FieldView:
             for yy in (y0, y1):
                 for (px, pz, sx_, sz_) in ((0, z0, w, 0.8), (0, z1, w * 0.6, 0.8), (x0, cz, 0.8, ht), (x1, cz, 0.8, ht)):
                     box(pivot, (px, yy, pz), (sx_, 0.8, sz_), col)
-            # AprilTag cluster under the cell
-            for i in range(4):
-                box(pivot, ((i - 1.5) * 4.4, cy, z0 - 0.3), (3.25, 3.25, 0.1), color.white, shader=unlit_shader)
-                box(pivot, ((i - 1.5) * 4.4, cy, z0 - 0.37), (1.8, 1.8, 0.05), color.black, shader=unlit_shader)
+            # AprilTag cluster under the cell: real 36h11 codes, facing down (same spot as Hive.tag_poses)
+            for i, tid in enumerate(G.APRILTAG_IDS[(h.alliance, side)]):
+                tag_entity(pivot, tid, ((i - 1.5) * 4.4, cy, z0 - G.TAG_BELOW_CELL), (0, 0, -1), (0, 1, 0))
         return pivot
 
     # ------------------------------------------------------------------ dynamic

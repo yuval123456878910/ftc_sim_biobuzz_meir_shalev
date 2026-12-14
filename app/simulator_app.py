@@ -25,6 +25,8 @@ from sim.robot import Robot, load_config
 from sim.world import FREE, STAGED, World
 
 from .overlay import Overlay
+from .robot_camera import RobotCamera
+from .test_bench import TestBench
 from .camera_ctl import OrbitCamera, ground_point
 from .editor import Editor
 from .robot_view import RobotView
@@ -79,6 +81,7 @@ class SimApp:
         self.field_view = FieldView(self.world)
         self.robot_views = [RobotView(self.robot)]
         self.overlay = Overlay()
+        self.robot_cam = RobotCamera(self)     # renders the robot camera's picture; tags are found in it
         self.cam = OrbitCamera()
         self.gamepad1, self.gamepad2 = Gamepad(), Gamepad()
         self.keys_target = "GP1"            # which gamepad the keyboard stands in for: GP1, GP2 or Both
@@ -96,6 +99,7 @@ class SimApp:
         self.hud_timer = 0.0
         self.autos, self.teleops = [], []
         self.editor = Editor(self)
+        self.bench = TestBench(self)
         self.controller = Controller(self)
         self.build_ui()
         self.load_opmodes()
@@ -111,9 +115,10 @@ class SimApp:
         y = 0.495
         x = X0
         self.mode_btns = {}
-        for m, txt in (("sandbox", "Sandbox"), ("match", "Match"), ("editor", "Robot Editor")):
-            self.mode_btns[m] = button(t, txt, x, y, 0.12, on_click=lambda m=m: self.set_mode(m))
-            x += 0.125
+        for m, txt, w in (("sandbox", "Sandbox", 0.09), ("match", "Match", 0.075), ("editor", "Robot Editor", 0.12),
+                          ("test", "Test bench", 0.105)):
+            self.mode_btns[m] = button(t, txt, x, y, w, on_click=lambda m=m: self.set_mode(m))
+            x += w + 0.005
         x += 0.02
         button(t, "Reset Field", x, y, 0.11, on_click=self.reset_field)
         x += 0.115
@@ -132,8 +137,8 @@ class SimApp:
         x += 0.125
         button(t, "Reset robot", x, y, 0.115, on_click=self.reset_robot)
         x += 0.12
-        button(t, "+ Dummy robot", x, y, 0.135, on_click=self.add_dummy)
-        x += 0.14
+        button(t, "+ Dummy", x, y, 0.09, on_click=self.add_dummy)
+        x += 0.095
         self.keys_cycle = Cycle(t, x, y, 0.12, ["GP1", "GP2", "Both"], self.keys_target, self.set_keys_target,
                                 prefix="Keys: ")
         x += 0.125
@@ -252,7 +257,9 @@ class SimApp:
         if self.mode == "editor" and m != "editor":
             self.editor.close()
             self.robot.reset_hardware()
-        if m != "sandbox" or self.mode == "match":
+        if self.mode == "test" and m != "test":
+            self.bench.close()
+        if m not in ("sandbox", "test") or self.mode == "match":
             self.stop_opmode()
             if self.match.running:
                 self.match.abort()
@@ -262,17 +269,20 @@ class SimApp:
         editor = m == "editor"
         self.panels_hidden = False
         self.left.show(not editor)
-        self.right.show(not editor)
+        self.right.show(not editor and m != "test")
         self.help_text.enabled = not editor
         for b in self.auto_btns + self.tele_btns:
-            b.enabled = m == "sandbox"
+            b.enabled = m in ("sandbox", "test")
         for b in self.match_btns:
             b.enabled = m == "match"
         if editor:
             self.editor.open()
+        elif m == "test":
+            self.bench.open()
+            self.status("Test bench: spin motors, press buttons, drop balls at the intake, check the camera picture")
         elif m == "match":
             self.status("Pick your AUTO and TELEOP, then press START MATCH. (Robot starts at its start pose.)")
-        self.timer_text.text = {"sandbox": "SANDBOX", "match": "MATCH READY", "editor": ""}[m]
+        self.timer_text.text = {"sandbox": "SANDBOX", "match": "MATCH READY", "editor": "", "test": "TEST BENCH"}[m]
 
     # ================================================================== opmodes
     # (folder uploads live in opmodes/<name>/ and are re-copied from the original folder on every Reload)
@@ -751,9 +761,10 @@ class SimApp:
         """Tab: hide / show the side panels (also for a clean replay or MP4)."""
         self.panels_hidden = not getattr(self, "panels_hidden", False)
         self.left.show(not self.panels_hidden)
-        self.right.show(not self.panels_hidden and not self.tuner)
+        self.right.show(not self.panels_hidden and not self.tuner and self.mode != "test")
+        self.bench.group.show(not self.panels_hidden)
         for b in self.auto_btns + self.tele_btns:
-            b.enabled = self.mode == "sandbox" and not self.panels_hidden
+            b.enabled = self.mode in ("sandbox", "test") and not self.panels_hidden
         for b in self.match_btns:
             b.enabled = self.mode == "match" and not self.panels_hidden
 
@@ -920,6 +931,11 @@ class SimApp:
             for a_ in axes:                    # small dead-zone like the real driver station
                 if abs(axes[a_]) < 0.05:
                     axes[a_] = 0.0
+            for f_, v in self.bench.virtual(1 if gp is self.gamepad1 else 2).items():   # Test bench clicks
+                if f_ in axes:
+                    axes[f_] = v
+                else:
+                    btn[f_] = True
             gp._set(axes, btn)
 
     def set_keys_target(self, v):
@@ -983,6 +999,8 @@ class SimApp:
         for v in self.robot_views:
             lbl = "dummy" if v.robot.dummy else ""
             v.sync(lbl)
+        self.robot_cam.update(time.dt)
+        self.bench.update(time.dt)
         self.draw_overlays_live()
         self._extra = None
         self.hud_timer -= time.dt
@@ -1006,9 +1024,9 @@ class SimApp:
             self.tuner["group"].clear()
             self.tuner = None
             self.tuner_btn.color = BTN
-            self.right.show(not self.panels_hidden and self.mode != "editor")
+            self.right.show(not self.panels_hidden and self.mode not in ("editor", "test"))
             return
-        if self.mode == "editor" or self.rp:
+        if self.mode in ("editor", "test") or self.rp:
             self.status("Open the shot tuner in Sandbox or Match mode")
             return
         c = self._launcher()

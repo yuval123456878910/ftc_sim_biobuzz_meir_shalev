@@ -8,7 +8,7 @@ from ursina.models.procedural.cylinder import Cylinder
 from ursina.shaders import lit_with_shadows_shader, unlit_shader
 
 from .model_loader import build_robot_model
-from .scene import BLUE, RED, V
+from .scene import BLUE, RED, ROBOT_CAM_MASK, V
 from sim import geometry as G
 
 LIT = lit_with_shadows_shader
@@ -74,11 +74,14 @@ class RobotView:
         # cone points +y by default; rotation_z=90 turns it to +x = robot forward
         Entity(parent=self.root, model=Cone(4, radius=1.4, height=3.5), rotation=(0, 0, 90),
                position=L(r.hl - 5, 0, r.height + 0.5), color=color.yellow, shader=unlit_shader)
-        self.hitbox = Entity(parent=self.root, model="wireframe_cube", position=L(0, 0, r.height / 2),
+        # screen aids (hitbox, name label, sensor markers) live under one node the robot's camera never draws
+        self.aids = Entity(parent=self.root)
+        self.aids.hide(ROBOT_CAM_MASK)
+        self.hitbox = Entity(parent=self.aids, model="wireframe_cube", position=L(0, 0, r.height / 2),
                              scale=Vec3(2 * r.hl, r.height, 2 * r.hw), color=color.rgba(1, 1, 0.3, 0.8),
                              shader=unlit_shader)
         self.hitbox.visible = bool(mcfg.get("show_hitbox")) or (self.model_entity is not None and self.show_markers)
-        self.label = Text(parent=self.root, text="", position=L(0, 0, r.height + 4), scale=40, origin=(0, 0),
+        self.label = Text(parent=self.aids, text="", position=L(0, 0, r.height + 4), scale=40, origin=(0, 0),
                           billboard=True, color=color.white)
         self._build_markers()
         self.sync()
@@ -152,7 +155,7 @@ class RobotView:
         for c in r.components:
             col = MARKER_COLORS.get(c["type"], color.white)
             px, py, pz = c["pos"]
-            m = Entity(parent=self.root, position=L(px, py, pz))
+            m = Entity(parent=self.aids, position=L(px, py, pz))
             Entity(parent=m, model="sphere", scale=1.1, color=col, shader=unlit_shader)
             # direction stick
             stick = Entity(parent=m, model="cube", origin_z=-0.5, scale=(0.25, 0.25, 4), color=col, shader=unlit_shader)

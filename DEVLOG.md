@@ -130,6 +130,35 @@ Overlays are recorded into replays and replay files.
 
 ---
 
+## Monday, Dec 14
+
+### 14. Test bench, and tags found in the real camera picture
+- **Test bench** mode (top left), with four tabs:
+  - **Motors:**
+    - Spin any motor or servo by hand.
+    - **On blocks:** the wheels spin in the air and the robot stays put.
+    - **Check each wheel:** tells you which wheels roll backward and need `setDirection(REVERSE)`.
+  - **Buttons:**
+    - Click gamepad controls to hold them.
+    - **Test every button of my TeleOp** presses all 48 controls of both gamepads one by one, on blocks, and lists what each one moved. The list is saved and copied.
+  - **Intake:** drop balls right in the intake, or a line of 3 ahead, and empty the robot.
+  - **Camera:**
+    - The live picture from the robot's camera, with the tags found in it.
+    - Place test AprilTags (any ID, 12-96 in away) in front of the camera.
+- **AprilTags are found in the camera's picture.**
+  - The sim draws what the mounted camera sees (position, yaw, pitch, FOV, 640x480).
+  - The picture gets blur from the exposure and rolling-shutter skew.
+  - OpenCV finds the tags and solves their pose from the corners, like the VisionPortal.
+  - The HIVE tags are now real 36h11 codes.
+  - A "by geometry (faster)" switch is there for slow PCs.
+- Tested with the Main Controller:
+  - It finds tag 38 at 4.6 ft from the picture.
+  - Sticks drive, strafe and turn the right way.
+  - GP2 A/LB run the intake, RB the windmill, RT the shooter.
+- New requirement: `opencv-python`.
+
+---
+
 ## Team code (FTC-Meir-Shalev), written by the team
 
 - **Parking autonomous** ("Parking Red" / "Parking Blue"):

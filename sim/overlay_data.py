@@ -60,14 +60,21 @@ def sensor_data(world, robot):
                 v = dict(v, tags=fr["tags"] if fr else [])
                 if fr:
                     note = f"\nframe {1000 * (world.time - fr['t']):.0f} ms old"
-                    if fr["lost"]:
+                    if fr["lost"] and fr.get("image"):
+                        note += f"\n{fr['lost']} tag(s) in view NOT found in the picture"
+                    elif fr["lost"]:
                         note += f", {fr['lost']} tag(s) lost to blur"
             for tg in v["tags"]:
                 tp, tn = tg["pos"], tg["normal"]
                 line(p, tp, TAG)
                 h = G.APRILTAG_SIZE / 2 + 0.4                       # outline around the tag
-                side = (-tn[1], tn[0], 0.0)
-                up = (0.0, 0.0, 1.0)
+                # two directions in the tag's own plane (tags under the cells lie flat, facing down)
+                side = (1.0, 0.0, 0.0) if abs(tn[0]) < 0.9 else (0.0, 1.0, 0.0)
+                d_ = sum(a * b for a, b in zip(side, tn))
+                side = tuple(a - d_ * b for a, b in zip(side, tn))
+                n_ = math.sqrt(sum(a * a for a in side)) or 1.0
+                side = tuple(a / n_ for a in side)
+                up = (tn[1] * side[2] - tn[2] * side[1], tn[2] * side[0] - tn[0] * side[2], tn[0] * side[1] - tn[1] * side[0])
                 q = [tuple(tp[i] + tn[i] * 0.3 + a * h * side[i] + b * h * up[i] for i in range(3))
                      for a, b in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
                 for k in range(4):

@@ -58,7 +58,8 @@ HIVE_TIP_TIME = 0.6          # seconds the tipping animation takes
 # AprilTag ids under each cell (9.9). side +1 = rear (away from audience), -1 = audience side
 APRILTAG_IDS = {("red", +1): [30, 31, 32, 33], ("red", -1): [34, 35, 36, 37],
                 ("blue", -1): [38, 39, 40, 41], ("blue", +1): [42, 43, 44, 45]}
-APRILTAG_SIZE = 3.25
+APRILTAG_SIZE = 3.25         # the black square of the tag (the code is 8x8 cells, plus a white margin)
+TAG_BELOW_CELL = 0.36        # tags sit just under the cell floor, facing down
 
 # ---------------------------------------------------------------- FLOWERS (9.7)
 FLOWER_TOP_Z = 21.5          # top opening height

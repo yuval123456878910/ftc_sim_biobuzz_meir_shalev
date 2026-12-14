@@ -108,11 +108,12 @@ python main.py robots\meir_shalev.json
   the keyboard (C = R2, E = R1, K = cross).
 * Measure on the real robot and fix in the editor: the Limelight and distance sensor positions.
 
-## The three modes (top-left buttons)
+## The modes (top-left buttons)
 
 | Mode | What it is for |
 |---|---|
 | **Sandbox** | Free play. INIT / START / STOP any autonomous or TeleOp whenever you like. Drag the robot or any ball with the left mouse button (mouse wheel while dragging = rotate the robot). An autonomous stops itself after 30 s, like the Driver Station timer. |
+| **Test bench** | Check the robot part by part, like on the pit table (see *Test bench* below). Your OpModes still run from the left panel. |
 | **Match** | One full match: AUTO 0:30, an 8 s transition, then TELEOP 2:00 (the last 60 s is the endgame). Pick your AUTO and TELEOP and press **START MATCH**. The field and robots reset, your auto runs, then your TeleOp is initialized and started for you. The score is live, and FINAL appears when the match ends. The human player enters NECTAR into your LOADING ZONE automatically each time your HIVE tips (switch to manual with the HP button, then press **N**). |
 
 **Random start (like a real match):** with **Start: random** (the default), START MATCH puts every robot at a random
@@ -133,7 +134,11 @@ default, so your code reverses the left motors), `"right"`, or `"none"`. Match w
 - *goBILDA global 100fps* is the Global Shutter USB Camera.
 - *ideal* keeps the old instant, blur-free camera.
 
-A real camera only gets a new picture every 1/fps seconds, and the code sees it ~20-50 ms late (exposure plus AprilTag processing). While the robot turns or drives past a tag, the picture blurs for the exposure time; a tag that is too smeared is not detected. A **rolling shutter** reads the rows top to bottom over ~0.9 of a frame, so a turning robot also gets a shifted bearing and a skewed tag yaw. Exposure comes from the robot config (**Exposure (ms)**) unless the code sets it with `portal.getCameraControl(ExposureControl.class)` (`setMode(Manual)` + `setExposure`). `GainControl`, `FocusControl`, `WhiteBalanceControl` and `PtzControl` are accepted but change nothing. With **Overlays → sensors** on, the camera label shows how old the frame is and how many tags blur hid. FOV for both presets is 70°; goBILDA doesn't list it for the rolling-shutter camera, so measure yours and set **FOV**.
+**Tags are found in the camera's picture.** For a real camera model, the simulator draws what that camera sees: from where it is mounted on the robot, with its yaw, pitch and field of view, at 640x480. The HIVE tags are real AprilTag 36h11 codes (IDs 30-45). OpenCV then looks for the tags in that picture and works out their pose from the tag corners, like the VisionPortal does on the robot. Your code's `getDetections()` gets exactly what was found. A tag that is too small, too steep, half hidden or blurred is simply not found. The **Test bench → Camera** tab shows the same picture.
+
+A real camera only gets a new picture every 1/fps seconds, and the code sees it ~20-50 ms late (exposure plus AprilTag processing). While the robot turns, the picture is smeared for the exposure time before the tags are searched. A **rolling shutter** reads the rows top to bottom over ~0.9 of a frame, so the picture of a turning robot is also skewed, which shifts the bearing and the tag's angle.
+
+Drawing the camera's picture costs frame rate: the screen may drop to about 20 fps while your code uses the camera (the simulation itself keeps real time). If your PC is too slow, set **Test bench → Camera → Code finds tags: by geometry (faster)**. Tags are then checked with geometry (in view, facing the camera, not blocked), with the same frame rate, delay and blur rules. The *ideal* camera model always uses geometry, with no picture. Exposure comes from the robot config (**Exposure (ms)**) unless the code sets it with `portal.getCameraControl(ExposureControl.class)` (`setMode(Manual)` + `setExposure`). `GainControl`, `FocusControl`, `WhiteBalanceControl` and `PtzControl` are accepted but change nothing. With **Overlays → sensors** on, the camera label shows how old the frame is and how many tags in view were not found. FOV for both presets is 70°; goBILDA doesn't list it for the rolling-shutter camera, so measure yours and set **FOV**.
 
 **Limelight 3A:** add a camera (Webcam) device with the Limelight's name; `hardwareMap.get(Limelight3A.class, name)`
 then returns a simulated Limelight. If the name is missing, or the device has another type (for example a distance sensor),
@@ -144,6 +149,17 @@ and range: `getLatestResult()`, `getFiducialResults()`, `getTx()` / `getTy()`, `
 
 **Java files that don't compile** in the simulator (Android-only code, libraries it doesn't have, or files
 that use them) are skipped, and the rest of your OpModes still load. The left panel lists what was skipped.
+
+## Test bench
+
+Press **Test bench** (top left). The right panel gets four tabs. The left panel still runs your OpModes.
+
+| Tab | What it does |
+|---|---|
+| **Motors** | **Rev / Stop / Fwd** spin any motor or CR servo at the chosen power (30, 50 or 100 %), and **0 / 0.5 / 1** move a servo. Each row shows the power, the encoder and ticks/s. **On blocks** props the robot up so the wheels spin in the air without driving away. **Check each wheel** spins the drive wheels one by one (direction FORWARD, like the REV Hardware Client) and tells you which ones roll backward, so they need `setDirection(REVERSE)` in your code. Stop your OpMode first: while it runs, it controls the motors. |
+| **Buttons** | Click a gamepad button, trigger or stick direction to hold it (click again to let go) and watch *What is moving now*. **Test every button of my TeleOp** starts the TeleOp picked on the left, puts the robot on blocks and presses every control of gamepad 1 and 2 for 0.8 s, one at a time. It lists what each one did: motor powers, servo moves, "drives forward (60 in/s)", "turns left", things that stay on after letting go (toggles) and balls taken in or shot. It also lists the controls that do nothing. The full list is saved to `reports/button_test_*.md` and copied to the clipboard. |
+| **Intake** | **Drop 1 ball in the intake** puts a ball (pollen, red or blue nectar) right in the intake's mouth. **Line of 3 balls ahead** puts three balls in front of it to drive into. **Empty the robot** takes out the balls it holds (the preload fills it). Then press your intake button, or spin the intake motor in the Motors tab, and watch the count. |
+| **Camera** | The live picture from the robot's camera, the same picture the code's AprilTag detection uses, with the tags found outlined, their distance and bearing. **Place tag** puts a test AprilTag (any ID) 12-96 in in front of the camera, facing it. **Remove test tags** takes them away. |
 
 ## Motors, servos and components (Robot Editor tabs)
 
@@ -394,5 +410,7 @@ java_runtime/src/    FTC SDK look-alike Java classes your Java OpModes compile a
 robots/              robot config JSON files
 sim/                 game logic: geometry, physics, robot, FTC hardware API, OpMode runner, match/scoring,
                      java_bridge.py (compiles and runs Java OpModes)
-app/                 3D view and UI (Ursina): scene, robot view + model import, editor, camera
+app/                 3D view and UI (Ursina): scene, robot view + model import, editor, camera,
+                     test_bench.py, robot_camera.py (draws the robot camera's picture)
+sim/tag_detect.py    AprilTag 36h11 detection on that picture (OpenCV)
 ```

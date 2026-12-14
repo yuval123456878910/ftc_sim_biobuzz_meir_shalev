@@ -593,27 +593,38 @@ class Robot:
             p = -p            # motor turns its shaft forward, but the wheel goes backward
         return p
 
+    def chassis_from_wheels(self, p):
+        """Wheel powers {front_left: ..} (+ = wheel rolls forward) -> (forward in/s, left in/s, turn rad/s, CCW +)."""
+        fl, fr = p.get("front_left", 0.0), p.get("front_right", 0.0)
+        bl, br = p.get("back_left", 0.0), p.get("back_right", 0.0)
+        V = self.max_speed
+        k = (self.track + self.wheelbase) / 2
+        if self.drive_type == "tank":
+            l = (fl + bl) / (2 if self.drive_names.get("back_left") else 1)
+            r = (fr + br) / (2 if self.drive_names.get("back_right") else 1)
+            fwd, side, tw = (l + r) / 2 * V, 0.0, (r - l) * V / self.track
+        else:
+            fwd = (fl + fr + bl + br) / 4 * V
+            side = (-fl + fr + bl - br) / 4 * V
+            tw = (-fl + fr - bl + br) / 4 * V / k
+        return fwd, side, max(-self.max_turn, min(self.max_turn, tw))
+
     def drive_step(self, dt):
         """Compute commanded chassis velocity from the drive motors and move toward it."""
         if self.dummy:
             tvx = tvy = tw = 0.0
         else:
-            fl, fr = self._wheel_power("front_left"), self._wheel_power("front_right")
-            bl, br = self._wheel_power("back_left"), self._wheel_power("back_right")
-            V = self.max_speed
-            k = (self.track + self.wheelbase) / 2
-            if self.drive_type == "tank":
-                l = (fl + bl) / (2 if self.drive_names.get("back_left") else 1)
-                r = (fr + br) / (2 if self.drive_names.get("back_right") else 1)
-                fwd = (l + r) / 2 * V
-                side = 0.0
-                tw = (r - l) * V / self.track
-            else:
-                fwd = (fl + fr + bl + br) / 4 * V
-                side = (-fl + fr + bl - br) / 4 * V
-                tw = (-fl + fr - bl + br) / 4 * V / k
-            tw = max(-self.max_turn, min(self.max_turn, tw))
+            fwd, side, tw = self.chassis_from_wheels(
+                {k: self._wheel_power(k) for k in ("front_left", "front_right", "back_left", "back_right")})
             tvx, tvy = rot(fwd, side, self.th)
+        if getattr(self, "on_blocks", False):
+            # Test bench: robot propped up on a box, the wheels spin in the air and the robot stays put
+            self.block_wheels = {}
+            for key in ("front_left", "front_right", "back_left", "back_right"):
+                if self.drive_names.get(key):
+                    self.block_wheels[key] = self._wheel_power(key) * self.max_speed      # in/s at the tread
+            self.vx = self.vy = self.w = 0.0
+            return
         a = min(1.0, dt / self.accel_time)
         self.vx += (tvx - self.vx) * a
         self.vy += (tvy - self.vy) * a
@@ -625,6 +636,9 @@ class Robot:
     def after_collisions(self, dt, prev):
         """Update encoders / odometry from the motion that actually happened."""
         px, py, pth = prev
+        blocks = getattr(self, "on_blocks", False)
+        if blocks:
+            self.x, self.y, self.th = px, py, pth          # nothing pushes it off the box
         dx, dy = self.x - px, self.y - py
         dth = G.wrap_angle(self.th - pth)
         if dt > 0:
@@ -637,6 +651,8 @@ class Robot:
         else:
             wl = {"front_left": fwd - side - dth * k, "front_right": fwd + side + dth * k,
                   "back_left": fwd + side - dth * k, "back_right": fwd - side + dth * k}
+        if blocks:
+            wl = {k: v * dt for k, v in getattr(self, "block_wheels", {}).items()}
         for key, dist in wl.items():
             n = self.drive_names.get(key)
             m = self.motors.get(n) if n else None

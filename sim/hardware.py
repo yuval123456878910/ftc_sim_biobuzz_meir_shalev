@@ -494,12 +494,15 @@ class AprilTagDetection:
         self.hamming = 0
 
 
+CAM_W, CAM_H = 640, 480          # VisionPortal's usual stream size: sets how many pixels a blur covers
+
+
 def camera_view(world, robot, c):
     """What a camera sees: its position, view basis and the AprilTags in view (facing it, inside the field
     of view and range, not blocked). Used by the vision API and by the sensor overlay."""
     p, d = robot.comp_world(c)
     fov = math.radians(float(c.get("fov", 70)))
-    vfov = fov * 0.75
+    vfov = 2 * math.atan(math.tan(fov / 2) * CAM_H / CAM_W)      # 4:3 picture, square pixels
     rng_max = float(c.get("range", 144))
     yaw = robot.th + math.radians(c.get("yaw", 0))
     # camera basis: forward f, right rgt, up u
@@ -508,47 +511,53 @@ def camera_view(world, robot, c):
     u = (f[1] * rgt[2] - f[2] * rgt[1], f[2] * rgt[0] - f[0] * rgt[2], f[0] * rgt[1] - f[1] * rgt[0])
     u = tuple(-v for v in u) if u[2] < 0 else u
     tags = []
-    for h in world.hives.values():
-        for tid, tp, tn in h.tag_poses():
-            v = (tp[0] - p[0], tp[1] - p[1], tp[2] - p[2])
-            dist = math.sqrt(sum(a * a for a in v))
-            if dist < 1e-6 or dist > rng_max:
-                continue
-            facing = -(v[0] * tn[0] + v[1] * tn[1] + v[2] * tn[2]) / dist
-            if facing < 0.25:          # tag must face the camera
-                continue
-            cy = sum(a * b for a, b in zip(v, f))
-            cx = sum(a * b for a, b in zip(v, rgt))
-            cz = sum(a * b for a, b in zip(v, u))
-            if cy <= 0:
-                continue
-            if abs(math.atan2(cx, cy)) > fov / 2 or abs(math.atan2(cz, cy)) > vfov / 2:
-                continue
-            # occlusion by robots / balls in between
-            hit = world.raycast(p, (v[0] / dist, v[1] / dist, v[2] / dist), dist - 0.5, ignore_robot=robot)
-            if hit is not None:
-                continue
-            tags.append({"id": tid, "pos": tp, "normal": tn, "dist": dist, "cx": cx, "cy": cy, "cz": cz,
-                         "bearing": math.degrees(math.atan2(-cx, cy)), "elev": math.degrees(math.atan2(cz, cy)),
-                         "tag_yaw": math.degrees(math.atan2(tn[0], tn[1]))})
+    for tid, tp, tn in world.all_tags():
+        v = (tp[0] - p[0], tp[1] - p[1], tp[2] - p[2])
+        dist = math.sqrt(sum(a * a for a in v))
+        if dist < 1e-6 or dist > rng_max:
+            continue
+        facing = -(v[0] * tn[0] + v[1] * tn[1] + v[2] * tn[2]) / dist
+        if facing < 0.25:          # tag must face the camera
+            continue
+        cy = sum(a * b for a, b in zip(v, f))
+        cx = sum(a * b for a, b in zip(v, rgt))
+        cz = sum(a * b for a, b in zip(v, u))
+        if cy <= 0:
+            continue
+        if abs(math.atan2(cx, cy)) > fov / 2 or abs(math.atan2(cz, cy)) > vfov / 2:
+            continue
+        # occlusion by robots / balls in between
+        hit = world.raycast(p, (v[0] / dist, v[1] / dist, v[2] / dist), dist - 0.5, ignore_robot=robot)
+        if hit is not None:
+            continue
+        tags.append({"id": tid, "pos": tp, "normal": tn, "dist": dist, "cx": cx, "cy": cy, "cz": cz,
+                     "bearing": math.degrees(math.atan2(-cx, cy)), "elev": math.degrees(math.atan2(cz, cy)),
+                     "tag_yaw": math.degrees(math.atan2(tn[0], tn[1]))})
     return {"pos": p, "f": f, "r": rgt, "u": u, "fov": fov, "vfov": vfov, "range": rng_max, "tags": tags}
 
 
-CAM_W, CAM_H = 640, 480          # VisionPortal's usual stream size: sets how many pixels a blur covers
 CAM_PROCESS_S = 0.02             # AprilTag processing time on the Control Hub, per frame
 TAG_SIZE_IN = 3.25
+# Set by the app: renders the picture the robot's camera takes and finds the tags IN THAT PICTURE
+# (sim/tag_detect.py). Without it (tests, no OpenCV) tags are found geometrically by camera_view.
+IMAGE_CAMERA = None
+
+
+def camera_motion(robot, c):
+    """Exposure (s), rolling-shutter readout time (s) and pixels per degree for a camera right now."""
+    fps = float(c.get("fps", 0) or 0)
+    exp_ms = getattr(robot, "cam_exposure", {}).get(c["name"], c.get("exposure_ms", 0))   # code's manual exposure wins
+    exp = max(0.0, float(exp_ms or 0)) / 1000.0
+    readout = 0.9 / fps if c.get("shutter") == "rolling" and fps > 0 else 0.0
+    px_deg = CAM_W / float(c.get("fov", 70))
+    return exp, readout, px_deg
 
 
 def _cam_capture(world, robot, c):
     """Take one picture now: the ideal view, then motion blur (exposure) and rolling-shutter skew."""
     v = camera_view(world, robot, c)
-    fps = float(c.get("fps", 0) or 0)
-    exp_ms = getattr(robot, "cam_exposure", {}).get(c["name"], c.get("exposure_ms", 0))   # code's manual exposure wins
-    exp = max(0.0, float(exp_ms or 0)) / 1000.0
-    readout = 0.9 / fps if c.get("shutter") == "rolling" and fps > 0 else 0.0
-    hfov = math.degrees(v["fov"])
+    exp, readout, px_deg = camera_motion(robot, c)
     vfov = math.degrees(v["vfov"])
-    px_deg = CAM_W / hfov
     p = v["pos"]
     tags, lost, worst = [], 0, 0.0
     for t in v["tags"]:
@@ -585,12 +594,18 @@ def _cam_update(world, robot, c, st):
         st.clear()
     st["last"] = now
     if now >= st.get("next", -1.0):
-        st.setdefault("queue", []).append(_cam_capture(world, robot, c))
+        src = IMAGE_CAMERA
+        if src is not None and src.wants(robot, c):
+            src.request(world, robot, c, st)        # the app renders it, finds the tags, then queues the frame
+        else:
+            st.setdefault("queue", []).append(_cam_capture(world, robot, c))
         nxt = st.get("next", now) + period
         st["next"] = nxt if nxt > now else now + period
     q = st.get("queue", [])
     while q and q[0]["ready"] <= now:
-        st["out"] = q.pop(0)
+        fr = q.pop(0)
+        if fr["t"] >= st.get("out", {}).get("t", -1.0):
+            st["out"] = fr
 
 
 def camera_frame(world, robot, c):
