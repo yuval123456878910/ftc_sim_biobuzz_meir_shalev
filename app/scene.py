@@ -1,6 +1,8 @@
 """3D view of the BIOBUZZ field (Ursina). Field coords (x, y, z) map to Ursina Vec3(x, z, y)."""
 import math
 
+import numpy as np
+
 from ursina import Entity, Text, Vec3, color, destroy
 from ursina.models.procedural.cylinder import Cylinder
 from ursina.shaders import lit_with_shadows_shader, unlit_shader
@@ -11,6 +13,34 @@ from sim.world import HELD, STAGED
 
 LIT = lit_with_shadows_shader
 ROBOT_CAM_MASK = BitMask32.bit(1)   # robot cameras' pictures (app/robot_camera.py)
+# Ursina pushes the camera position into every entity every frame (~10k calls/s): it is set once per
+# frame on the whole scene instead (SimApp.frame -> share_camera_position), which all entities inherit.
+for _sh in (lit_with_shadows_shader, unlit_shader):
+    _sh.default_input.pop("camera_world_position", None)
+    _sh.continuous_input.pop("camera_world_position", None)
+
+
+def share_camera_position():
+    from ursina import camera, scene
+    if not getattr(share_camera_position, "done", False):     # other Ursina modules add it back on import
+        share_camera_position.done = True
+        for sh in {e.shader for e in scene.entities if e.shader} | {Entity.default_shader, LIT, unlit_shader}:
+            if sh is not None:
+                sh.default_input.pop("camera_world_position", None)
+                sh.continuous_input.pop("camera_world_position", None)
+    scene.set_shader_input("camera_world_position", camera.world_position)
+
+
+def skip_update_loop(root):
+    """Ursina visits every entity each frame (to run its update()). Plain field / robot parts have none, so
+    they are taken off that list (they are still drawn; destroy() handles entities that are not on it)."""
+    from ursina import scene
+    parts = {e for e in [root] + list(root.get_descendants())
+             if type(e) is Entity and not hasattr(e, "update") and not hasattr(e, "input")
+             and not getattr(e, "scripts", None) and e.collider is None}
+    for e in parts:
+        e.ignore = True
+    scene.entities = [e for e in scene.entities if e not in parts]
 
 
 def V(x, y, z=0.0):
@@ -86,6 +116,7 @@ class FieldView:
             self.hive_roots[al] = self._build_hive(h)
         self.ball_entities = []
         self.sync_balls(force=True)
+        skip_update_loop(self.root)
 
     # ------------------------------------------------------------------ static field
     def _build_tile_labels(self):
@@ -204,7 +235,18 @@ class FieldView:
             self.ball_entities.append(Entity(model="sphere", shader=LIT))
         while len(self.ball_entities) > w.n:
             destroy(self.ball_entities.pop())
-        for b, e in enumerate(self.ball_entities):
+        # only the balls that moved, changed or appeared since the last frame are touched
+        last = getattr(self, "_last_balls", None)
+        cur = (w.pos.copy(), w.state.copy(), w.kind.copy(), w.radius.copy())
+        if force or last is None or len(last[0]) != w.n:
+            changed = range(w.n)
+        else:
+            diff = (np.abs(cur[0] - last[0]).max(1) > 1e-4) | (cur[1] != last[1]) | (cur[2] != last[2]) | \
+                   (cur[3] != last[3])
+            changed = np.nonzero(diff)[0]
+        self._last_balls = cur
+        for b in changed:
+            e = self.ball_entities[b]
             k = int(w.kind[b])
             if force or e.scale_x != 2 * w.radius[b]:
                 e.scale = 2 * w.radius[b]
@@ -215,6 +257,7 @@ class FieldView:
 
     def show_frame(self, f):
         """Replay: draw a recorded frame (the live world is not touched)."""
+        self._last_balls = None                       # the live view redraws every ball afterwards
         for al, ang in f.hives.items():
             self.hive_roots[al].rotation_x = -math.degrees(ang)
         n = len(f.pos)

@@ -12,7 +12,8 @@ sys.path.insert(0, ROOT)
 from ursina import Ursina  # noqa: E402
 
 ursina_app = Ursina(title="FTC BIOBUZZ Simulator", borderless=False, development_mode=False,
-                    show_ursina_splash=False, size=(1600, 900))
+                    show_ursina_splash=False, size=(1600, 900),
+                    vsync=False)   # vsync rounds a 20 ms frame up to 33 ms (and 37 ms up to 50 ms)
 
 from app.simulator_app import SimApp  # noqa: E402
 

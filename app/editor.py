@@ -293,7 +293,9 @@ class Editor:
             label(g, err[:60], x, y, 0.6, color.rgb(1, 0.4, 0.4))
             y -= 0.03
         elif info:
-            label(g, f"{info['triangles']} triangles, read as {info['units']}, size "
+            label(g, f"{info['triangles']} triangles"
+                     + (f" (drawn with {info['drawn_triangles']})" if info.get("simplify_in") else "")
+                     + f", read as {info['units']}, size "
                      f"{info['size_in'][0]} x {info['size_in'][1]} x {info['size_in'][2]} in", x, y, 0.6,
                   color.rgb(0.7, 0.7, 0.7))
             y -= 0.03

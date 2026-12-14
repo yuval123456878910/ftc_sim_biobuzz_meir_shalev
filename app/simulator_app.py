@@ -30,15 +30,23 @@ from .test_bench import TestBench
 from .camera_ctl import OrbitCamera, ground_point
 from .editor import Editor
 from .robot_view import RobotView
-from .scene import FieldView
+from .scene import FieldView, share_camera_position
 from .widgets import BTN, BTN_GO, BTN_ON, BTN_STOP, Cycle, Group, button, label, panel
 
 DT = 1.0 / 120.0
+TARGET_FPS = 32          # the physics gets what is left of a 1/32 s frame after drawing (slow motion if too little)
+LOOP_EVERY = 2           # OpMode loop runs every 2nd physics step: 60 Hz
 SPEEDS = [0.25, 0.5, 1.0, 2.0, 4.0]
 HELP = ("KEYBOARD = gamepad (Keys: GP1/GP2/Both, F2): W/A/S/D left stick  |  arrows right stick  |  K=A  L=B  J=X  I=Y  |  Q/E bumpers  |"
         "  Z/C triggers  |  T/G/F/H dpad  |  Enter=start  Backspace=back\n"
         "MOUSE: right-drag rotate camera, middle-drag (or shift+right) pan, wheel zoom  |  left-drag a robot or ball to"
         " move it (wheel = rotate robot)  |  1-5 cameras  |  P pause  |  Tab hide panels  |  F5 reload OpModes")
+
+
+def set_text(t, txt):
+    """Ursina rebuilds every letter of a Text on each assignment: skip it when nothing changed."""
+    if getattr(t, "raw_text", None) != txt:
+        t.text = txt
 
 
 class Controller(Entity):
@@ -90,6 +98,7 @@ class SimApp:
         self.paused = False
         self.speed = 1.0
         self.sim_rate, self.sim_cpu = 1.0, 0.0
+        self._last_sim_wall, self._step_count = 0.0, 0
         self._rate_real = self._rate_sim = self._rate_cpu = 0.0
         self.acc = 0.0
         self.show_sensors = False
@@ -594,7 +603,11 @@ class SimApp:
         """Overlay data for this frame (recorded into the replay too); computed at most once a frame."""
         if self._extra is None:
             r = self.robot
-            lines, labels = overlay_data.sensor_data(self.world, r)
+            # sensor beams / camera views: every frame while shown, else 10x a second (only for the replay)
+            last = getattr(self, "_sensor_cache", None)
+            if self.show_sensors or last is None or abs(self.world.time - last[0]) >= 0.1:
+                last = self._sensor_cache = (self.world.time, overlay_data.sensor_data(self.world, r))
+            lines, labels = last[1]
             ex = {"rid": r.id, "lines": lines, "labels": labels, "gt": None, "go": None}
             if self.runner:
                 p = overlay_data.parse_pose(self.runner.telemetry.lines)
@@ -971,18 +984,29 @@ class SimApp:
             if cam_period:                                  # camera frame at most, so none is skipped
                 max_steps = min(max_steps, max(1, int(round(cam_period / DT))))
             t_wall = time_mod.perf_counter()
+            # keep the screen at 30+ fps: the physics only gets the time left after drawing the last frame.
+            # A PC that can't keep up runs the simulation in slow motion (shown as SLOW) instead of dropping fps.
+            other = max(0.0, time.dt - self._last_sim_wall)
+            budget = max(0.004, 1.0 / TARGET_FPS - other)
+            out_of_time = False
             while self.acc >= DT and steps < max_steps:
+                if steps and time_mod.perf_counter() - t_wall > budget:
+                    out_of_time = True
+                    break
                 self.acc -= DT
                 steps += 1
-                if self.runner:
+                self._step_count += 1
+                # the OpMode's loop runs at 60 Hz (a real Control Hub loop takes ~10-20 ms), physics at 120 Hz
+                if self.runner and self._step_count % LOOP_EVERY == 0:
                     self.runner.tick()
                 self.world.step(DT)
                 self.match.step(DT)
-            if steps == max_steps:
-                self.acc = min(self.acc, DT) if cam_period else 0.0   # the rest is dropped: slow motion
+            self._last_sim_wall = time_mod.perf_counter() - t_wall
+            if steps == max_steps or out_of_time:
+                self.acc = min(self.acc, DT) if (cam_period or out_of_time) else 0.0   # the rest is dropped: slow motion
             if steps:
-                self.replay.record(self.world, self.overlay_extra)
-                ex = self.overlay_extra()
+                ex = self.overlay_extra()                    # once per frame: the replay keeps the same data
+                self.replay.record(self.world, lambda: ex)
                 gp = self._ghost_xy(ex)
                 self.overlay.add_trail((self.robot.x, self.robot.y), gp)
             if steps == 0:
@@ -1002,6 +1026,7 @@ class SimApp:
         for v in self.robot_views:
             lbl = "dummy" if v.robot.dummy else ""
             v.sync(lbl)
+        share_camera_position()
         self.robot_cam.update(time.dt)
         self.bench.update(time.dt)
         self.draw_overlays_live()
@@ -1493,7 +1518,7 @@ class SimApp:
         if ttl > 0:
             self._status_ttl = ttl - 0.1
             if self._status_ttl <= 0:
-                self.status_label.text = ""
+                set_text(self.status_label, "")
         if self.rp:
             return
         if self.runner:                        # report: telemetry + OpMode state changes
@@ -1526,10 +1551,10 @@ class SimApp:
             txt = "SANDBOX" + ("  (paused)" if self.paused else "")
         if not self.paused and self.sim_rate < 0.9:
             txt += f"  SLOW {self.sim_rate:.1f}x"     # the computer can't keep up with real time
-        self.timer_text.text = txt
+        set_text(self.timer_text, txt)
         s = m.score()
-        self.score_red.text = f"RED {s['red']['total']}"
-        self.score_blue.text = f"BLUE {s['blue']['total']}"
+        set_text(self.score_red, f"RED {s['red']['total']}")
+        set_text(self.score_blue, f"BLUE {s['blue']['total']}")
         for al, lbl in (("red", self.breakdown_red), ("blue", self.breakdown_blue)):
             items = s[al]["items"]
             lines = [f"{k}: {v}" for k, v in items.items() if v or k.startswith("HIVE")]
@@ -1538,19 +1563,19 @@ class SimApp:
                 lines.append("RP: " + ", ".join(s[al]["rp"]))
             if self.mode == "match" and m.running:
                 lines.append(f"NECTAR left: {len(self.world.staged[al])}")
-            lbl.text = "\n".join(lines)
+            set_text(lbl, "\n".join(lines))
         # runner
         r = self.runner
         if r:
             t = (self.world.time - r.start_time) if r.start_time is not None else 0.0
             st = {"init": "INIT (press START)", "running": f"RUNNING {t:5.1f}s", "stopped": "STOPPED",
                   "finished": "FINISHED"}[r.state]
-            self.runner_text.text = f"{r.name}: {st}"
-            self.telemetry_text.text = "\n".join(r.telemetry.lines[-16:])
+            set_text(self.runner_text, f"{r.name}: {st}")
+            set_text(self.telemetry_text, "\n".join(r.telemetry.lines[-16:]))
         else:
-            self.runner_text.text = "No OpMode running"
-            self.telemetry_text.text = ""
-        self.error_label.text = self.error_text
+            set_text(self.runner_text, "No OpMode running")
+            set_text(self.telemetry_text, "")
+        set_text(self.error_label, self.error_text)
         self.error_label.color = (color.rgb(1, 0.85, 0.4) if self.error_text.startswith("Note:")
                                   else color.rgb(1, 0.45, 0.45))
         lines = []
@@ -1558,4 +1583,4 @@ class SimApp:
             parts = textwrap.wrap(e, 38) or [""]
             lines.append(f"{t:5.1f}s  {parts[0]}")
             lines.extend("        " + p for p in parts[1:])
-        self.events_text.text = "\n".join(lines[-12:])
+        set_text(self.events_text, "\n".join(lines[-12:]))

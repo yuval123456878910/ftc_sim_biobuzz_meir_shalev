@@ -547,7 +547,23 @@ class World:
 
     # ------------------------------------------------------------------ balls
     def _balls(self, dt):
-        free = np.nonzero(self.state == FREE)[0]
+        free_all = np.nonzero(self.state == FREE)[0]
+        if len(free_all) == 0:
+            return
+        # balls lying still on the floor, away from every robot, are asleep: they skip the physics
+        # (another ball rolling into them wakes them up)
+        P0, V0, R0 = self.pos[free_all], self.vel[free_all], self.radius[free_all]
+        awake = (np.abs(V0).sum(1) > 1e-6) | (P0[:, 2] > R0 + 0.06)
+        for rbt in self.robots:
+            reach = math.hypot(rbt.hl, rbt.hw) + 8.0 + math.hypot(rbt.vx, rbt.vy) * 0.1
+            awake |= np.hypot(P0[:, 0] - rbt.x, P0[:, 1] - rbt.y) < reach
+        if awake.any() and not awake.all():
+            m = P0[awake]
+            near = np.zeros(len(free_all), bool)
+            for q in m:
+                near |= np.hypot(P0[:, 0] - q[0], P0[:, 1] - q[1]) < 12.0
+            awake |= near
+        free = free_all[awake]
         if len(free) == 0:
             return
         P, V, R = self.pos, self.vel, self.radius
@@ -699,16 +715,21 @@ class World:
 
     # ------------------------------------------------------------------ positions of contained balls
     def _sync_contained(self):
-        for h in self.hives.values():
-            for side in (+1, -1):
-                for k, b in enumerate(h.cells[side]):
-                    self.pos[b] = h.to_world(*h.slot_local(side, k, self.radius[b]))
+        # balls in HIVE cells and FLOWERS only move when those change: skip them when nothing did
+        key = (tuple((h.angle, tuple(h.cells[1]), tuple(h.cells[-1])) for h in self.hives.values()),
+               tuple(tuple(f.stack) for f in self.flowers), id(self.pos))
+        if key != getattr(self, "_contained_key", None):
+            self._contained_key = key
+            for h in self.hives.values():
+                for side in (+1, -1):
+                    for k, b in enumerate(h.cells[side]):
+                        self.pos[b] = h.to_world(*h.slot_local(side, k, self.radius[b]))
+                        self.vel[b] = 0
+            for f in self.flowers:
+                zs, _ = f.heights(self.radius)
+                for b, z in zip(f.stack, zs):
+                    self.pos[b] = [f.x, f.y, z]
                     self.vel[b] = 0
-        for f in self.flowers:
-            zs, _ = f.heights(self.radius)
-            for b, z in zip(f.stack, zs):
-                self.pos[b] = [f.x, f.y, z]
-                self.vel[b] = 0
         for r in self.robots:
             for k, b in enumerate(r.stored):
                 self.pos[b] = r.to_world(*self._storage_slot(r, k, self.radius[b]))

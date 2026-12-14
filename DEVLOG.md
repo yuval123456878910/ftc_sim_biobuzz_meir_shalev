@@ -162,6 +162,14 @@ Overlays are recorded into replays and replay files.
 - While the picture is used, the sim slows down instead of skipping camera frames. Before, on a slow PC the camera got about 6 pictures a second instead of 30, and the Main Controller's auto-aim spun 160° away. Now it locks onto the tag.
 - Test bench → Camera → **Tags**: picture while shooting (default), picture always, or geometry only (fastest).
 
+### 16. 30+ fps
+- Each frame, the physics gets only the time left after drawing, so the screen stays at 30+ fps. A PC that is too slow gets slow motion (SLOW 0.7x) instead of a low frame rate.
+- The OpMode loop now runs at 60 Hz instead of 120. The Java OpMode waited for every 1/120 s step, and a slow frame then had to catch up on more steps.
+- The team robot's CAD model (335,000 triangles) is drawn with 49,000. It looks the same; clicking parts in the editor still uses the full model.
+- Balls lying still, HUD text and balls that didn't move are no longer redone every frame, and Ursina no longer updates 1,000+ fixed parts and shader values per frame.
+- Vsync off.
+- Main Controller, plugged in: 60 fps driving and 58 fps shooting, at real time. On battery it was 4-8 fps; now 29 fps driving and 23 fps shooting.
+
 ---
 
 ## Team code (FTC-Meir-Shalev), written by the team

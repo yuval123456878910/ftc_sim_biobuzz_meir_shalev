@@ -8,7 +8,7 @@ from ursina.models.procedural.cylinder import Cylinder
 from ursina.shaders import lit_with_shadows_shader, unlit_shader
 
 from .model_loader import build_robot_model
-from .scene import BLUE, RED, ROBOT_CAM_MASK, V
+from .scene import BLUE, RED, ROBOT_CAM_MASK, V, skip_update_loop
 from sim import geometry as G
 
 LIT = lit_with_shadows_shader
@@ -84,6 +84,7 @@ class RobotView:
         self.label = Text(parent=self.aids, text="", position=L(0, 0, r.height + 4), scale=40, origin=(0, 0),
                           billboard=True, color=color.white)
         self._build_markers()
+        skip_update_loop(self.root)
         self.sync()
 
     def _default_body(self):

@@ -116,6 +116,34 @@ def resolve_model_path(path):
     return os.path.join(_ROOT, "robots", path)
 
 
+DRAW_TRIS = 60000     # CAD exports can have 300k+ triangles: drawn with at most this many (see simplify)
+
+
+def simplify(V, C, max_tris):
+    """Fewer triangles for drawing (vertex clustering): vertices closer than a grid step are merged and the
+    triangles that collapse are dropped. Takes the smallest step (0.05-0.5 in) that gives <= max_tris.
+    V: (3F, 3) inches, C: (F, 3, 4) colors. Returns (V, C, step or None)."""
+    F = len(V) // 3
+    if F <= max_tris:
+        return V, C, None
+    for cell in (0.05, 0.1, 0.15, 0.2, 0.3, 0.5):
+        q = np.floor((V - V.min(0)) / cell).astype(np.int64)
+        dims = q.max(0) + 1
+        key = (q[:, 0] * dims[1] + q[:, 1]) * dims[2] + q[:, 2]
+        uniq, inv = np.unique(key, return_inverse=True)
+        f = inv.reshape(-1, 3)
+        ok = np.nonzero((f[:, 0] != f[:, 1]) & (f[:, 1] != f[:, 2]) & (f[:, 0] != f[:, 2]))[0]
+        fs = np.sort(f[ok], axis=1)
+        k2 = (fs[:, 0] * len(uniq) + fs[:, 1]) * len(uniq) + fs[:, 2]
+        _, first = np.unique(k2, return_index=True)       # the same triangle twice (two faces of a thin wall)
+        keep = ok[np.sort(first)]
+        if len(keep) <= max_tris or cell == 0.5:
+            cnt = np.bincount(inv, minlength=len(uniq)).astype(np.float64)[:, None]
+            mean = np.stack([np.bincount(inv, weights=V[:, a], minlength=len(uniq)) for a in range(3)], 1) / cnt
+            return mean[f[keep]].reshape(-1, 3), C[keep], cell
+    return V, C, None
+
+
 def build_robot_model(model_cfg, default_color=(0.62, 0.66, 0.72, 1.0)):
     """Returns (NodePath in Ursina robot-local coords, info dict)."""
     path = resolve_model_path(model_cfg["file"])
@@ -150,7 +178,14 @@ def build_robot_model(model_cfg, default_color=(0.62, 0.66, 0.72, 1.0)):
     V -= np.array([(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, lo[2]])
     V += np.array(model_cfg.get("offset", [0, 0, 0]), dtype=float)
     size = hi - lo
-    tris_robot = V.reshape(-1, 3, 3).copy()          # for click-to-place picking
+    tris_robot = V.reshape(-1, 3, 3).copy()          # for click-to-place picking (full detail)
+    full_tris = len(tris_robot)
+    V, C, cell = simplify(V, C.reshape(-1, 3, 4), DRAW_TRIS)
+    C = C.reshape(-1, 4)
+    t3 = V.reshape(-1, 3, 3)                          # flat normals of the simplified triangles
+    N = np.cross(t3[:, 1] - t3[:, 0], t3[:, 2] - t3[:, 0])
+    N /= np.linalg.norm(N, axis=1, keepdims=True) + 1e-12
+    N = np.repeat(N, 3, axis=0)
 
     # robot frame (x fwd, y left, z up)  ->  Ursina local (x, y=up, z=left)
     Vu = V[:, [0, 2, 1]].astype(np.float32)
@@ -177,6 +212,6 @@ def build_robot_model(model_cfg, default_color=(0.62, 0.66, 0.72, 1.0)):
     node.add_geom(geom)
     np_ = NodePath(node)
     np_.set_two_sided(True)
-    info = {"triangles": n // 3, "units": units, "size_in": [round(float(s), 1) for s in size],
+    info = {"triangles": full_tris, "drawn_triangles": n // 3, "simplify_in": cell, "units": units, "size_in": [round(float(s), 1) for s in size],
             "raw_extent": round(extent, 2), "tris": tris_robot}
     return np_, info

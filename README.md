@@ -388,6 +388,22 @@ blue wall, rows **1-6** from the audience wall to the back wall. Tile A1 is the 
 (x -72..-48, y -72..-48).
 Heading 0 faces +x, and positive heading is counter-clockwise. The default starts are red (-63, 10, 0°) and blue (63, -10, 180°).
 
+## Speed (frame rate)
+
+The app aims for at least 30 fps. Each frame, the physics only gets the time left after drawing. If the PC can't keep up, the simulation runs in slow motion (the timer shows **SLOW 0.7x**), and the screen stays smooth. Things that keep it fast:
+- Your OpMode's loop runs at 60 Hz (a real Control Hub loop takes about 10-20 ms); the physics runs at 120 Hz.
+- Big CAD models are drawn with at most 60,000 triangles. Vertices closer than 0.05-0.5 in are merged, and the Robot Editor shows "drawn with N". Clicking parts in the editor still uses the full model.
+- Balls lying still away from every robot skip the physics until something rolls into them.
+- The robot camera's picture is only drawn while shooting (see *Real webcams*).
+- Vsync is off, because on a 60 Hz screen it turns a 37 ms frame into 50 ms (20 fps).
+
+A laptop on battery can be 2-3 times slower. With the Main Controller on a laptop with Intel Iris Xe graphics:
+
+| | Plugged in | On battery |
+|---|---|---|
+| Driving | 60 fps, real time | 29 fps, 0.9x |
+| Shooting (camera picture) | 58 fps, real time | 23 fps, slow motion 0.4x |
+
 ## How the game is simulated (and what's approximate)
 
 * Points follow Table 10-2: LEAVE 3, PARK 5 (auto and teleop), HIVE TIP 20, an element left in the up CELL 2, Bottom NECTAR 5,
