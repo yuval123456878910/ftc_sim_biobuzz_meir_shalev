@@ -222,9 +222,10 @@ class TestBench:
         self._note(g, x, y, "cam_info", 0.52, color.rgb(0.8, 0.85, 0.9))
         y -= 0.033
         rc = self.app.robot_cam
-        Cycle(g, x, y, 0.32, ["in the picture", "by geometry (faster)"],
-              "in the picture" if rc.use_picture else "by geometry (faster)",
-              lambda v: setattr(rc, "use_picture", v == "in the picture"), h=0.026, prefix="Code finds tags: ")
+        modes = {"picture while shooting": "while shooting", "picture always": "always",
+                 "geometry only (fastest)": "never"}
+        Cycle(g, x, y, 0.32, list(modes), next(k for k, v in modes.items() if v == rc.mode),
+              lambda v: setattr(rc, "mode", modes[v]), h=0.026, prefix="Tags: ")
         y -= 0.032
         self._note(g, x, y, "dets", 0.55, color.rgb(0.6, 1, 0.6))
         y -= 0.085

@@ -157,6 +157,11 @@ Overlays are recorded into replays and replay files.
   - GP2 A/LB run the intake, RB the windmill, RT the shooter.
 - New requirement: `opencv-python`.
 
+### 15. Camera picture only while shooting
+- The robot camera's picture is drawn only while a launcher's flywheel runs. The rest of the time the fast geometric tag check is used, so driving around is no longer slowed down.
+- While the picture is used, the sim slows down instead of skipping camera frames. Before, on a slow PC the camera got about 6 pictures a second instead of 30, and the Main Controller's auto-aim spun 160° away. Now it locks onto the tag.
+- Test bench → Camera → **Tags**: picture while shooting (default), picture always, or geometry only (fastest).
+
 ---
 
 ## Team code (FTC-Meir-Shalev), written by the team

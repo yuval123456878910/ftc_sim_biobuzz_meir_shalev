@@ -967,6 +967,9 @@ class SimApp:
             self.acc += frame_dt * self.speed
             steps = 0
             max_steps = int(0.25 / DT * self.speed) + 2
+            cam_period = self.robot_cam.frame_period()      # the camera picture is in use: one picture per
+            if cam_period:                                  # camera frame at most, so none is skipped
+                max_steps = min(max_steps, max(1, int(round(cam_period / DT))))
             t_wall = time_mod.perf_counter()
             while self.acc >= DT and steps < max_steps:
                 self.acc -= DT
@@ -976,7 +979,7 @@ class SimApp:
                 self.world.step(DT)
                 self.match.step(DT)
             if steps == max_steps:
-                self.acc = 0.0
+                self.acc = min(self.acc, DT) if cam_period else 0.0   # the rest is dropped: slow motion
             if steps:
                 self.replay.record(self.world, self.overlay_extra)
                 ex = self.overlay_extra()

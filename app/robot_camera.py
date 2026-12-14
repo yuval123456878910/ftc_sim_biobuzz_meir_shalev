@@ -102,7 +102,10 @@ class RobotCamera:
         self.lock = threading.Lock()
         self.pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="apriltag")   # detection off the UI thread
         self.busy = set()                # cameras whose last picture is still being searched for tags
-        self.use_picture = True          # False: the faster geometric check (Test bench -> Camera)
+        # when the code's tags come from the rendered picture (Test bench -> Camera):
+        #   "while shooting" (default): only while a launcher's flywheel runs, else the fast geometric check
+        #   "always": every frame of the camera;  "never": always the geometric check (fastest)
+        self.mode = "while shooting"
         self.enabled = T.available()
         if self.enabled:
             _base().camNode.setCameraMask(MAIN_MASK)
@@ -110,7 +113,32 @@ class RobotCamera:
 
     # ---- called by the simulator (any thread)
     def wants(self, robot, c):
-        return self.enabled and self.use_picture and robot is self.app.robot and not self.app.rp
+        if not self.enabled or robot is not self.app.robot or self.app.rp or self.mode == "never":
+            return False
+        return self.mode == "always" or self.shooting(robot)
+
+    def frame_period(self):
+        """Sim seconds between two pictures of a camera that is being drawn right now (None: none is).
+        The app never lets the simulation run further than this in one screen frame, so the camera gets
+        all its pictures even on a slow PC (the simulation slows down instead of the camera)."""
+        r = self.app.robot
+        best = None
+        for name in list(getattr(r, "cam_frames", {})):
+            c = r.comp(name)
+            fps = float(c.get("fps", 0) or 0) if c else 0.0
+            if fps > 0 and self.wants(r, c):
+                best = min(best or 1e9, max(1.0 / fps, 1.0 / 30))   # >30 pictures/s is too slow to draw
+        return best
+
+    @staticmethod
+    def shooting(robot):
+        """True while a launcher's flywheel motor is driven (spinning up, aiming or firing)."""
+        for c in robot.components:
+            if c["type"] == "launcher":
+                m = robot.motors.get(c.get("motor", ""))
+                if m is not None and abs(m.applied) > 0.05:
+                    return True
+        return False
 
     def request(self, world, robot, c, st):
         with self.lock:
