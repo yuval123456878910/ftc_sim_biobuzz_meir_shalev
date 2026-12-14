@@ -159,7 +159,7 @@
       "shutter": "global",
       "cx_off": 30.6,
       "cy_off": -16.85,
-      "focus_in": 48.0,
+      "focus_in": 14.0,
       "aperture_mm": 1.4,
       "calibration": "not installed"
     },
@@ -202,5 +202,5 @@
       "shot_slowdown": 0.15
     }
   ],
-  "notes": "Made from the team's code (FTC-Meir-Shalev/TeamCode). Names and directions match controller/auto.java, auto/AutoDrive.java, sensors/WallDistance.java and shooting/aiming/CameraTarget.java. Geometry is the goBILDA StarterBot. Measure and fix: camera (Webcam 1) and distance sensor positions."
+  "notes": "Made from the team's code (FTC-Meir-Shalev/TeamCode). Names and directions match controller/auto.java, auto/AutoDrive.java, sensors/WallDistance.java and shooting/aiming/CameraTarget.java. Geometry is the goBILDA StarterBot. Measure and fix: camera (Webcam 1) and distance sensor positions. Webcam 1 lens focus is 14 in on purpose, out of focus like the team reports for the real robot: tags at shooting distance are mostly not found. Set Focus (in) to 48 for a well-focused lens."
 }

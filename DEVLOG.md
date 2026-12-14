@@ -192,6 +192,7 @@ Overlays are recorded into replays and replay files.
 - `setGain` from your code now reaches the camera (Java and Python). Before, it did nothing.
 - The Test bench shows exposure, gain and "normal / too BRIGHT / too DARK, grainy".
 - The team's 6 ms + gain 250 makes a bright, grainy picture; tags are still found. A lens focused at 8 in loses all of them.
+- The team robot's Webcam 1 is now focused at 14 in by default, out of focus like the team reports: at 4-6 ft its Main Controller finds a tag only now and then (16 in: only the nearest tag; 12 in or less: none; 24-48 in: all). Set Focus (in) to 48 to fix it.
 
 ---
 

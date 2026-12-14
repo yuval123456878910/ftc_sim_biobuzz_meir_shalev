@@ -150,6 +150,7 @@ The camera picture is drawn through that lens, including the off-center optical 
   - A tag nearer or farther than that distance is blurred: the blur circle = lens opening x focal length x |1/distance - 1/focus|.
   - A badly focused lens loses far tags first. For example, focused at 6 in, a tag 8 ft away is not found at all, and one at 4 ft reads 4.2-4.5 ft.
   - 0 = always sharp. The preset is 48 in.
+  - The team robot (meir_shalev) is set to **14 in on purpose**, out of focus like the team reports for the real robot. Its Main Controller then finds a tag 4-6 ft away only now and then. Set Focus (in) to 48 for a well-focused lens.
   - **Test bench → Camera → Lens focus −/+** turns the lens while you watch the picture, like focusing on the Driver Station stream.
   - The Test bench picture blurs everything by its distance (it reads the depth of every pixel). While shooting, the code's pictures only blur the tags, each by its own distance: the same detections, much faster.
 - **Calibration:** whether the robot code's AprilTag processor knows this lens.
