@@ -186,6 +186,13 @@ Overlays are recorded into replays and replay files.
 - Test bench → Camera shows what the code gets next to the real distance and bearing.
 - At most 30 pictures a second are searched for tags, even with the 100 fps camera.
 
+### 18. Focus blur you can see, exposure and gain noise
+- The Test bench picture now blurs the whole picture by distance, so a badly focused lens is plain to see. The code's pictures while shooting still blur only the tags (same result, faster).
+- **Exposure x gain = brightness.** Too bright clips to white; too dark loses the tags. Gain adds grain.
+- `setGain` from your code now reaches the camera (Java and Python). Before, it did nothing.
+- The Test bench shows exposure, gain and "normal / too BRIGHT / too DARK, grainy".
+- The team's 6 ms + gain 250 makes a bright, grainy picture; tags are still found. A lens focused at 8 in loses all of them.
+
 ---
 
 ## Team code (FTC-Meir-Shalev), written by the team

@@ -76,6 +76,41 @@ def degrade(img, blur_px=0.0, shear_px=0.0):
     return out
 
 
+DEFOCUS_LEVELS = [0.0, 1.0, 2.0, 3.0, 5.0, 8.0, 12.0, 18.0]   # blur circle sizes (pixels) the picture is made at
+
+
+def defocus(img, depth_in, focus_in, aperture_px):
+    """Lens focused by hand at focus_in: each pixel is blurred by how far its distance is from that.
+    Blur circle (pixels across) = aperture_px * |1/distance - 1/focus_in|  (thin lens)."""
+    if focus_in <= 0 or depth_in is None:
+        return img
+    coc = aperture_px * np.abs(1.0 / np.maximum(depth_in, 0.5) - 1.0 / focus_in)
+    idx = np.searchsorted(DEFOCUS_LEVELS, coc).clip(0, len(DEFOCUS_LEVELS) - 1)   # round up to the next level
+    top = int(idx.max())
+    if top == 0:
+        return img
+    # the picture at every blur level up to the worst one, then each pixel takes its own level
+    stack = [img] + [cv2.GaussianBlur(img, (0, 0), DEFOCUS_LEVELS[k] / 2.4) for k in range(1, top + 1)]
+    return np.choose(idx[..., None] if img.ndim == 3 else idx, stack).astype(img.dtype)
+
+
+# Sensor noise (picture values 0-255): read noise and photon (shot) noise, both grow with the gain.
+READ_NOISE = 0.8                  # at 1x gain
+SHOT_E_PER_DN = 4.0               # light collected per picture value at 1x gain: fewer = noisier
+
+
+def expose(img, brightness, gain_x, rng=None):
+    """The sensor: brightness = exposure x gain (1 = a normal picture). Too bright clips to white, too dark
+    sinks the tag into the noise; noise grows with gain (more gain = fewer photons amplified more)."""
+    if abs(brightness - 1.0) < 1e-3 and gain_x <= 1.0 + 1e-3 and READ_NOISE <= 0:
+        return img
+    rng = rng or np.random.default_rng()
+    f = img.astype(np.float32) * brightness
+    sigma = np.sqrt((READ_NOISE * gain_x) ** 2 + gain_x * np.clip(f, 0, 255) / SHOT_E_PER_DN)
+    f += rng.standard_normal(f.shape, dtype=np.float32) * sigma
+    return np.clip(f, 0, 255).astype(np.uint8)
+
+
 def defocus_spots(img, spots):
     """Lens out of focus: blur each spot (x0, y0, x1, y1 pixels) by its blur circle (pixels across).
     Used on the tags in view, each blurred by its own distance from the lens focus (thin-lens model)."""

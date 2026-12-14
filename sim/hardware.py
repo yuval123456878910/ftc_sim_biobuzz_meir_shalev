@@ -596,6 +596,45 @@ TAG_SIZE_IN = 3.25
 IMAGE_CAMERA = None
 
 
+# The camera sensor. A picture's brightness = exposure x gain: LIGHT_MS of exposure at 1x gain gives a normal
+# picture under the field lights. Auto exposure uses the config's exposure and raises the gain to make up for
+# the rest. UVC gain 0-255 = 1x-GAIN_MAX_X analog gain. Both are estimates (not measured on the real camera).
+LIGHT_MS = 20.0
+GAIN_MAX_X = 8.0
+
+
+def gain_x(g):
+    return 1.0 + (GAIN_MAX_X - 1.0) * min(max(float(g), 0.0), 255.0) / 255.0
+
+
+def camera_sensor(robot, c):
+    """(brightness, gain multiplier, exposure ms, gain 0-255) of a camera right now. brightness 1 = normal;
+    above 1 the whites clip, below 1 the picture is dark. The code's manual exposure / setGain win."""
+    auto_ms = float(c.get("exposure_ms", 0) or 0) or LIGHT_MS
+    auto_g = min(GAIN_MAX_X, max(1.0, LIGHT_MS / auto_ms))
+    auto_gain = round((auto_g - 1.0) / (GAIN_MAX_X - 1.0) * 255)
+    ms = getattr(robot, "cam_exposure", {}).get(c["name"])
+    g = getattr(robot, "cam_gain", {}).get(c["name"])
+    if ms is None:
+        ms = auto_ms
+        g = auto_gain if g is None else g          # auto exposure: setGain still counts on most UVC cameras
+    elif g is None:
+        g = auto_gain                              # manual exposure keeps the gain auto exposure left
+    gx = gain_x(g)
+    return float(ms) * gx / LIGHT_MS, gx, float(ms), int(g)
+
+
+TAG_WHITE, TAG_BLACK = 200.0, 12.0      # a tag's white and black in a normal picture (0-255)
+
+
+def tag_contrast_ok(brightness, gx):
+    """Can the decoder still tell the tag's black from its white? (Measured on pictures with sim/tag_detect.py:
+    too dark fails first; the noise from gain alone doesn't stop it while the picture is bright enough.)"""
+    w, b = min(255.0, TAG_WHITE * brightness), min(255.0, TAG_BLACK * brightness)
+    sigma = math.sqrt((0.8 * gx) ** 2 + gx * (w + b) / 2 / 4.0)
+    return (w - b) >= 20.0 + 1.5 * sigma
+
+
 def camera_motion(robot, c):
     """Exposure (s), rolling-shutter readout time (s) and pixels per degree for a camera right now."""
     fps = float(c.get("fps", 0) or 0)
@@ -613,6 +652,8 @@ def _cam_capture(world, robot, c):
     vfov = math.degrees(v["vfov"])
     p = v["pos"]
     true_k, code_k = lens(c), code_lens(robot, c)
+    bright, gx = camera_sensor(robot, c)[:2]
+    visible = tag_contrast_ok(bright, gx)      # too dark (or too blown out) and no tag can be read
     tags, lost, worst = [], 0, 0.0
     for t in v["tags"]:
         rx, ry = t["pos"][0] - p[0], t["pos"][1] - p[1]
@@ -622,7 +663,7 @@ def _cam_capture(world, robot, c):
         tag_px = math.degrees(TAG_SIZE_IN / t["dist"]) * px_deg
         blur = abs(rate) * exp * px_deg + defocus_px(c, t["dist"])    # motion smear + out of focus
         worst = max(worst, blur)
-        if blur > 1.5 + 0.15 * tag_px:      # too blurry for the AprilTag decoder
+        if blur > 1.5 + 0.15 * tag_px or not visible:      # too blurry / too dark for the AprilTag decoder
             lost += 1
             continue
         t = dict(t)
@@ -854,8 +895,16 @@ class ExposureControl:
     def getExposure(self, unit=None):
         return self._ms
 
+    # GainControl (getCameraControl returns this object for it too)
     def setGain(self, g):
+        self._cam._robot.__dict__.setdefault("cam_gain", {})[self._cam._name] = int(min(max(g, 0), 255))
         return True
+
+    def getGain(self):
+        return getattr(self._cam._robot, "cam_gain", {}).get(self._cam._name, 0)
+
+    def getMinGain(self):
+        return 0
 
     def getMaxGain(self):
         return 255

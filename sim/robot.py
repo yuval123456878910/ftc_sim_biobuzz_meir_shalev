@@ -44,9 +44,10 @@ CAMERA_MODELS = {
     # cx_off / cy_off: where the lens center falls, in pixels from the picture center (right +, down +).
     # Both lenses are focused BY HAND (focus_in: the distance it is sharp at; 0 = always sharp).
     # aperture_mm: lens opening (focal length / f-number), sets how fast things blur away from focus_in.
-    "goBILDA rolling 30fps": {"fov": 67.2, "cx_off": 14.2, "cy_off": 1.9, "fps": 30.0, "exposure_ms": 15.0,
+    # exposure_ms: what auto exposure picks (it raises the gain for the rest, see sim/hardware.py camera_sensor)
+    "goBILDA rolling 30fps": {"fov": 67.2, "cx_off": 14.2, "cy_off": 1.9, "fps": 30.0, "exposure_ms": 20.0,
                               "shutter": "rolling", "focus_in": 48.0, "aperture_mm": 1.4, "calibration": "installed"},
-    "goBILDA global 100fps": {"fov": 60.8, "cx_off": 30.6, "cy_off": -16.85, "fps": 100.0, "exposure_ms": 4.0,
+    "goBILDA global 100fps": {"fov": 60.8, "cx_off": 30.6, "cy_off": -16.85, "fps": 100.0, "exposure_ms": 10.0,
                               "shutter": "global", "focus_in": 48.0, "aperture_mm": 1.4, "calibration": "not installed"},
     "custom": {},
 }

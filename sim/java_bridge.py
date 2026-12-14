@@ -402,6 +402,9 @@ class JavaOpModeRunner:
             else:
                 exp[a[0]] = ms
             return ""
+        if op == "G":                              # GainControl.setGain(0-255)
+            self.robot.__dict__.setdefault("cam_gain", {})[a[0]] = int(float(a[1]))
+            return ""
         if op == "I":                              # setLensIntrinsics(fx, fy, cx, cy) of the camera's AprilTag processor
             self.robot.__dict__.setdefault("cam_intrinsics", {})[a[0]] = (float(a[1]), float(a[3]), float(a[4]))
             return ""

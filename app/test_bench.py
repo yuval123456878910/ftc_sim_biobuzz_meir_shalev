@@ -615,11 +615,17 @@ class TestBench:
             return
         rc = self.app.robot_cam
         pv = rc.preview.get(c["name"])
-        exp_code = getattr(self.app.robot, "cam_exposure", {}).get(c["name"])
-        exp = f"{exp_code:.0f} ms (set by your code)" if exp_code is not None else f"{c.get('exposure_ms', 0):.0f} ms"
+        from sim.hardware import camera_sensor
+        r = self.app.robot
+        bright, gx, ms, g = camera_sensor(r, c)
+        by_code = c["name"] in getattr(r, "cam_exposure", {}) or c["name"] in getattr(r, "cam_gain", {})
+        look = ("too DARK" if bright < 0.5 else "dark" if bright < 0.85 else "too BRIGHT"
+                if bright > 1.6 else "bright" if bright > 1.15 else "normal")
+        noise = ", grainy" if gx >= 3 else ""
         fps = float(c.get("fps", 0) or 0)
-        d["cam_info"].text = (f"{c.get('model', 'ideal')}: {fps:.0f} fps, {c.get('shutter', 'global')} shutter,\n"
-                              f"FOV {c.get('fov', 70):.1f} deg, exposure {exp}. 640x480 picture."
+        d["cam_info"].text = (f"{c.get('model', 'ideal')}: FOV {c.get('fov', 70):.1f} deg, 640x480\n"
+                              f"exp {ms:.0f} ms, gain {g} ({gx:.1f}x){' by code' if by_code else ' auto'}"
+                              f": {look}{noise}"
                               if fps > 0 else f"ideal camera, FOV {c.get('fov', 70):.0f} deg. 640x480 picture.")
         if "focus" in d:
             f = float(c.get("focus_in", 0) or 0)

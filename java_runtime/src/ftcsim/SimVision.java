@@ -43,7 +43,7 @@ public final class SimVision {
             return r.isEmpty() ? 30f : (float) Double.parseDouble(r);
         }
         final Exposure exposure = new Exposure(this);
-        final Gain gain = new Gain();
+        final Gain gain = new Gain(this);
         final Focus focus = new Focus();
         final WhiteBalance whiteBalance = new WhiteBalance();
         final Ptz ptz = new Ptz();
@@ -87,12 +87,19 @@ public final class SimVision {
         public boolean setAePriority(boolean p) { aePriority = p; return true; }
     }
 
+    /** Gain goes to the simulated sensor: brighter picture, but more noise. */
     static class Gain implements GainControl {
-        int gain = 100;
+        final Portal portal;
+        int gain = 0;
+        Gain(Portal p) { portal = p; }
         public int getMinGain() { return 0; }
         public int getMaxGain() { return 255; }
         public int getGain() { return gain; }
-        public boolean setGain(int g) { gain = Math.max(0, Math.min(255, g)); return true; }
+        public boolean setGain(int g) {
+            gain = Math.max(0, Math.min(255, g));
+            Bridge.call("G", portal.cameraName(), Integer.toString(gain));
+            return true;
+        }
     }
 
     /** The goBILDA lenses are turned by hand (robot config: Focus (in)): no focus control from code. */

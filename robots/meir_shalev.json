@@ -155,7 +155,7 @@
       "range": 144.0,
       "model": "goBILDA global 100fps",
       "fps": 100.0,
-      "exposure_ms": 4.0,
+      "exposure_ms": 10.0,
       "shutter": "global",
       "cx_off": 30.6,
       "cy_off": -16.85,

@@ -151,6 +151,7 @@ The camera picture is drawn through that lens, including the off-center optical 
   - A badly focused lens loses far tags first. For example, focused at 6 in, a tag 8 ft away is not found at all, and one at 4 ft reads 4.2-4.5 ft.
   - 0 = always sharp. The preset is 48 in.
   - **Test bench → Camera → Lens focus −/+** turns the lens while you watch the picture, like focusing on the Driver Station stream.
+  - The Test bench picture blurs everything by its distance (it reads the depth of every pixel). While shooting, the code's pictures only blur the tags, each by its own distance: the same detections, much faster.
 - **Calibration:** whether the robot code's AprilTag processor knows this lens.
   - The global shutter camera is **not** in the SDK's built-in list. Its calibration only arrives through goBILDA's `teamwebcamcalibrations.xml` on the Control Hub, or `setLensIntrinsics(fx, fy, cx, cy)` in code.
   - *not installed* (the preset): the code's pose math uses a centered lens with fx 578.272 (`SDK_GUESS_FX` in `sim/hardware.py`). The FTC docs only say the pose "will be inaccurate" without calibration, and don't give the SDK's fallback numbers, so this value is a guess.
@@ -159,6 +160,14 @@ The camera picture is drawn through that lens, including the off-center optical 
   - `setLensIntrinsics(...)` in the code always wins.
   - **Test bench → Camera** shows what your code gets next to the real distance and bearing.
 - **FOV:** the horizontal field of view at 640x480.
+
+- **Exposure and gain (brightness and noise).** Brightness = exposure x gain. 20 ms at 1x gain (`LIGHT_MS`) is a normal picture under the field lights.
+  - UVC gain 0-255 is taken as 1x-8x (`GAIN_MAX_X`).
+  - Auto exposure uses the config's exposure (10 ms for the global camera) and raises the gain for the rest.
+  - `ExposureControl.setExposure` and `GainControl.setGain` from your code (Java or Python) win.
+  - Too bright clips the whites. Too dark sinks the tag into the noise: below about 0.12x brightness no tag is read. More gain = more grain (read and photon noise).
+  - These numbers are estimates, not measured on the real camera. The Test bench shows the exposure, gain and how the picture looks.
+  - Example: the team's 6 ms at gain 250 is 7.9x gain, so about 2.4x too bright and grainy. Tags are still read at the robot's distances.
 
 PtzControl has no zoom (min = max = 100), like the real camera.
 

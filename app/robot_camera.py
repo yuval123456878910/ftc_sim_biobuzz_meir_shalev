@@ -11,7 +11,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import builtins
 
-from panda3d.core import BitMask32, PerspectiveLens, Texture
+from panda3d.core import BitMask32, GraphicsOutput, PerspectiveLens, Texture
 from ursina import scene, window
 
 from sim import hardware as H
@@ -35,10 +35,18 @@ def hide_from_robot_cameras(entity):
 class _Rig:
     """One offscreen picture for one camera of one robot."""
 
-    def __init__(self):
+    def __init__(self, with_depth=False):
         b = _base()
         self.tex = Texture("robot camera")
         self.buf = b.win.makeTextureBuffer("robot camera", W, H_PX, self.tex, to_ram=True)
+        # the Test bench picture also reads how far every pixel is, so the whole picture blurs out of focus;
+        # the code's pictures while shooting only blur the tags (same detections, much faster)
+        self.with_depth = with_depth
+        self.depth = None
+        if with_depth:
+            self.depth = Texture("robot camera depth")
+            self.depth.setFormat(Texture.F_depth_component32)
+            self.buf.addRenderTexture(self.depth, GraphicsOutput.RTMCopyRam, GraphicsOutput.RTPDepth)
         self.buf.setSort(-50)
         self.buf.setClearColor(window.color)
         self.lens = PerspectiveLens()
@@ -80,6 +88,16 @@ class _Rig:
         if img.size != W * H_PX * 3:
             return None
         return img.reshape(H_PX, W, 3)[::-1].copy()
+
+    def depth_in(self):
+        """Distance along the camera's axis of every pixel (inches, top row first), or None."""
+        if self.depth is None or not self.depth.hasRamImage():
+            return None
+        raw = bytes(self.depth.getRamImage())
+        if len(raw) != W * H_PX * 4:
+            return None
+        d = T.np.frombuffer(raw, T.np.float32).reshape(H_PX, W)[::-1]
+        return NEAR * FAR / (FAR - d * (FAR - NEAR))       # depth buffer (0..1) -> inches
 
     def destroy(self):
         b = _base()
@@ -192,8 +210,12 @@ class RobotCamera:
                 self._preview_t = 0.1
         for name, (r, c, st) in todo.items():
             rig = self.rigs.get(name)
+            need_depth = self.want_preview == name
+            if rig is not None and rig.with_depth != need_depth and rig.state == "idle":
+                rig.destroy()
+                rig = None
             if rig is None:
-                rig = self.rigs[name] = _Rig()
+                rig = self.rigs[name] = _Rig(need_depth)
             rig.aim(r, c)
             exp, readout, px_deg = H.camera_motion(r, c)
             rate = math.degrees(r.w)                       # camera turning left -> picture slides right
@@ -201,6 +223,8 @@ class RobotCamera:
                         "blur": abs(rate) * exp * px_deg, "shear": rate * px_deg * readout,
                         "lag": exp / 2 + readout / 2 + H.CAM_PROCESS_S,
                         "focus": float(c.get("focus_in", 0) or 0),
+                        "aperture_px": float(c.get("aperture_mm", 1.4)) / 25.4 * H.lens(c)[0],
+                        "sensor": H.camera_sensor(r, c),
                         "code_lens": H.code_lens(r, c)}
             rig.render()
 
@@ -219,19 +243,24 @@ class RobotCamera:
         view = H.camera_view(self.app.world, r, c)
         seen_geo = {t["id"] for t in view["tags"]} if st is not None else set()
         # lens focus: each tag in view is blurred by how far it is from the distance the lens is focused at
+        depth = rig.depth_in() if m["focus"] > 0 else None
         spots = [(box, H.defocus_px(c, t["dist"])) for t in view["tags"]
-                 for box in [_tag_box(view, t, H.lens(c))] if box] if m["focus"] > 0 else []
+                 for box in [_tag_box(view, t, H.lens(c))] if box] if m["focus"] > 0 and depth is None else []
         self.busy.add(name)
-        self.pool.submit(self._detect, name, img, spots, m, known, seen_geo)
+        self.pool.submit(self._detect, name, img, depth, spots, m, known, seen_geo)
 
-    def _detect(self, name, img, spots, m, known, seen_geo):
+    def _detect(self, name, img, depth, spots, m, known, seen_geo):
         """Worker thread: focus blur, motion blur and skew like the real camera, then find the tags with the lens
         values the robot CODE uses (its calibration), hand the frame over."""
         try:
             st = m["st"]
-            def camera_like(p):        # the lens focus, then motion blur / rolling-shutter skew
-                p = T.defocus_spots(p, spots)
-                return T.degrade(p, m["blur"], m["shear"])
+            bright, gain_x = m["sensor"][:2]
+            rng = T.np.random.default_rng()
+
+            def camera_like(p):        # lens focus, motion blur / rolling-shutter skew, then the sensor
+                p = T.defocus(p, depth, m["focus"], m["aperture_px"]) if depth is not None else T.defocus_spots(p, spots)
+                p = T.degrade(p, m["blur"], m["shear"])
+                return T.expose(p, bright, gain_x, rng)
             # the tags are searched in the gray picture (like the SDK); color only for the Test bench to show
             pic_gray = camera_like(T.cv2.cvtColor(img, T.cv2.COLOR_RGB2GRAY))
             dets = T.detect(pic_gray, m["code_lens"], H.TAG_SIZE_IN)
