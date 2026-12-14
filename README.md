@@ -106,7 +106,7 @@ python main.py robots\meir_shalev.json
 * Controls (from the code): gamepad 1 drives; on gamepad 2, hold **R2** to aim and shoot one ball,
   **R1** runs the windmill by hand, **cross** / **L1** runs the intake. Set **Keys: Both** to do it all from
   the keyboard (C = R2, E = R1, K = cross).
-* Measure on the real robot and fix in the editor: the Limelight and distance sensor positions.
+* Measure on the real robot and fix in the editor: the camera and distance sensor positions (a distance sensor mounted low reads less far: see *Sensors*).
 
 ## The modes (top-left buttons)
 
@@ -176,7 +176,15 @@ PtzControl has no zoom (min = max = 100), like the real camera.
 
 A real camera only gets a new picture every 1/fps seconds, and the code sees it ~20-50 ms late (exposure plus AprilTag processing). While the robot turns, the picture is smeared for the exposure time before the tags are searched. A **rolling shutter** reads the rows top to bottom over ~0.9 of a frame, so the picture of a turning robot is also skewed, which shifts the bearing and the tag's angle.
 
-Pictures are drawn and searched at most 30 times a second (`PICTURES_PER_S`), even for the 100 fps camera; a Control Hub can't search 100 frames a second for AprilTags at 640x480 either. Drawing the camera's picture is slow, so by default it is only drawn **while shooting**: while a launcher's flywheel motor is running (spinning up, aiming, firing). The rest of the time, tags are checked with geometry (in view, facing the camera, not blocked), with the same frame rate, delay and blur rules. While the picture is used, the simulation never runs further than one camera frame per screen frame. On a slow PC it goes into slow motion instead of skipping camera pictures, and returns to full speed when you stop shooting. More than 30 pictures per second are not drawn; the 100 fps camera gets at most 30. **Test bench → Camera → Tags** switches between *picture while shooting*, *picture always* and *geometry only (fastest)*. A laptop on battery is much slower, so plug it in. The *ideal* camera model always uses geometry, with no picture. Exposure comes from the robot config (**Exposure (ms)**) unless the code sets it with `portal.getCameraControl(ExposureControl.class)` (`setMode(Manual)` + `setExposure`). `GainControl`, `FocusControl`, `WhiteBalanceControl` and `PtzControl` are accepted but change nothing. With **Overlays → sensors** on, the camera label shows how old the frame is and how many tags in view were not found. FOV for both presets is 70°; goBILDA doesn't list it for the rolling-shutter camera, so measure yours and set **FOV**.
+Your code's tags come from the camera's **picture**: the simulator draws what the camera sees and searches it for tags, like the SDK.
+- Pictures are drawn and searched at most 30 times a second (`PICTURES_PER_S`), even for the 100 fps camera. A Control Hub can't search 100 frames a second for AprilTags at 640x480 either.
+- By default the picture is drawn all the time (*picture always (30+ fps)*). If that drops the app under 30 fps, or into slow motion, for 3 s, it falls back to drawing the picture only while shooting. That lasts 30 s, then it tries again; each further fallback lasts twice as long, up to 10 min. The status bar says when this happens.
+- While the picture is not drawn, tags are checked with geometry: in view, facing the camera, not blocked, with the same frame rate, delay, blur, focus and brightness rules. This is more forgiving than the real picture; for example, a badly focused lens may still "find" tags.
+- **Test bench → Camera → Tags** switches between *picture always (30+ fps)*, *picture while shooting* and *geometry only (fastest)*.
+- While the picture is used, the simulation never runs further than one camera frame per screen frame.
+- The *ideal* camera model always uses geometry, with no picture.
+- Exposure comes from the robot config (**Exposure (ms)**) unless the code sets it with `portal.getCameraControl(ExposureControl.class)` (`setMode(Manual)` + `setExposure`). `GainControl.setGain` changes brightness and noise (see *Exposure and gain* above). `FocusControl` reports *not supported* (the lens is focused by hand). `WhiteBalanceControl` and `PtzControl` are accepted but change nothing.
+- With **Overlays → sensors** on, the camera label shows how old the frame is and how many tags in view were not found.
 
 **Limelight 3A:** add a camera (Webcam) device with the Limelight's name; `hardwareMap.get(Limelight3A.class, name)`
 then returns a simulated Limelight. If the name is missing, or the device has another type (for example a distance sensor),
@@ -432,7 +440,7 @@ The app aims for at least 30 fps. Each frame, the physics only gets the time lef
 - Your OpMode's loop runs at 60 Hz (a real Control Hub loop takes about 10-20 ms); the physics runs at 120 Hz.
 - Big CAD models are drawn with at most 60,000 triangles. Vertices closer than 0.05-0.5 in are merged, and the Robot Editor shows "drawn with N". Clicking parts in the editor still uses the full model.
 - Balls lying still away from every robot skip the physics until something rolls into them.
-- The robot camera's picture is only drawn while shooting (see *Real webcams*).
+- The robot camera's picture costs ~10 fps, so it falls back to "only while shooting" if the app drops under 30 fps (see *Real webcams*).
 - Vsync is off, because on a 60 Hz screen it turns a 37 ms frame into 50 ms (20 fps).
 
 A laptop on battery can be 2-3 times slower. With the Main Controller on a laptop with Intel Iris Xe graphics:
@@ -441,6 +449,20 @@ A laptop on battery can be 2-3 times slower. With the Main Controller on a lapto
 |---|---|---|
 | Driving | 60 fps, real time | 29 fps, 0.9x |
 | Shooting (camera picture) | 58 fps, real time | 23 fps, slow motion 0.4x |
+
+## Sensors: measured, not looked up
+
+The robot code only gets what a real sensor would measure. No sensor reads the robot's true position from the simulator. The numbers below are estimates from datasheets, not measured on real parts.
+
+| Sensor | How it measures | What goes wrong (like on the real robot) |
+|---|---|---|
+| **Distance** (REV 2m, VL53L0X time-of-flight) | 13 rays across its ~25° beam hit the walls, floor, FLOWERS, HIVE legs and cells, robots and balls. Each echo = reflectance x cos(angle) / distance². The strongest group of echoes at about the same distance is the reading. | Noise ~1 % + 0.1 in, more near the limit. Dark or slanted surfaces are read shorter or not at all. A sensor mounted low sees the floor with the bottom of its beam, which cuts its range: the team robot's sensors (2 in up) read a wall to about 55 in, not 78. New reading every 33 ms. Out of range = 8190 mm. |
+| **IMU** (Control Hub) | Adds up the turn rate it feels. | A small drift (~0.7°/min) and scale error (~0.4 %): a few degrees after several turns. `getRobotAngularVelocity` has the same bias and noise. |
+| **Drive encoders** | Count wheel turns. | When the robot is blocked (wall, FLOWER, HIVE leg) the wheels keep turning and slip at about 45 % of the motor speed (`SLIP_SPIN`), so the encoders keep counting while the robot stands still. |
+| **Pinpoint** | Its pods roll on the tiles; its own gyro gives the heading. | Follows the real ground motion (also when pushed), with a small scale error and drift. Picking the robot up and putting it down (dragging it) moves nothing: the pods are off the ground. |
+| **AprilTag `robotPose`** (Java) | Worked out like the SDK: the tag as the code sees it, where the tag library says the tag is, and the camera mount from `setCameraPose`. | A wrong `setCameraPose` or missing lens calibration gives a wrong pose. The library has each tag where it is at the start of the match, so tags on a tipped HIVE give a wrong pose. Without `setCameraPose`, `robotPose` is null (like the SDK). |
+
+The **Sensors & cameras** overlay draws each distance sensor's beam as long as its reading. Red means it has a reading; gray means "no reading".
 
 ## How the game is simulated (and what's approximate)
 

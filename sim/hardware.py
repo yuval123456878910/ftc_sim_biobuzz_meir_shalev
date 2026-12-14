@@ -261,17 +261,81 @@ class CRServo(HardwareDevice):
         self._s.direction = -1 if d == DcMotorSimple.Direction.REVERSE else 1
 
 
+def _rng(robot, key):
+    """A random number stream per robot and sensor (noise, drift): same run, same numbers."""
+    rngs = robot.__dict__.setdefault("sensor_rng", {})
+    if key not in rngs:
+        import random
+        rngs[key] = random.Random(f"{getattr(robot, 'alliance', '')}:{key}")
+    return rngs[key]
+
+
+# REV 2m Distance Sensor (VL53L0X time-of-flight). It sends an infrared pulse into a cone and times the echo;
+# it does NOT know where things are. Modeled from the light that comes back:
+#   * the beam is a cone (~25 deg wide): rays across it hit different things (the floor too, if mounted low);
+#   * echoes from things at about the same distance add up; the strongest group of echoes wins;
+#   * an echo's strength = beam strength x surface reflectance x cos(angle it hits) / distance^2: dark or
+#     slanted surfaces, and small things at the edge of the cone, are read late or not at all;
+#   * max_range (robot config) is the range for a white wall straight ahead; anything weaker gives up sooner;
+#   * noise ~1 % + 0.1 in, more near the range limit; a new reading every 33 ms (the sensor's timing budget).
+# The numbers are estimates from the datasheet, not measured on a REV sensor.
+TOF_PERIOD_S = 0.033
+TOF_WHITE = 0.9                   # reflectance max_range is given for
+TOF_RAYS = [(0.0, 0.0, 1.0)] + [(a, k * 60.0 + o, w) for a, n, o, w in ((5.0, 6, 0.0, 0.61), (10.0, 6, 30.0, 0.14))
+                                for k in range(n)]          # (off-axis deg, around deg, beam strength)
+
+
+def tof_measure(world, robot, c):
+    """One reading of a time-of-flight distance sensor: inches, or None (no echo strong enough)."""
+    p, f = robot.comp_world(c)
+    up = (0.0, 0.0, 1.0) if abs(f[2]) < 0.95 else (1.0, 0.0, 0.0)
+    s1 = (f[1] * up[2] - f[2] * up[1], f[2] * up[0] - f[0] * up[2], f[0] * up[1] - f[1] * up[0])
+    n = math.sqrt(sum(v * v for v in s1)) or 1.0
+    s1 = tuple(v / n for v in s1)
+    s2 = (f[1] * s1[2] - f[2] * s1[1], f[2] * s1[0] - f[0] * s1[2], f[0] * s1[1] - f[1] * s1[0])
+    max_range = float(c.get("max_range", 78.0))
+    echoes, total_w = [], 0.0
+    for off, around, w in TOF_RAYS:
+        a, b = math.radians(off), math.radians(around)
+        ca, sa = math.cos(a), math.sin(a)
+        d = tuple(f[i] * ca + sa * (math.cos(b) * s1[i] + math.sin(b) * s2[i]) for i in range(3))
+        total_w += w
+        hit = world.ray_hit(p, d, max_range * 1.6, ignore_robot=robot)
+        if hit is None:
+            continue
+        t, nrm, refl, _ = hit
+        cos_i = -sum(d[i] * nrm[i] for i in range(3))
+        if cos_i > 0.02 and t > 0.05:
+            echoes.append((t, w * refl * cos_i / (t * t)))
+    if not echoes:
+        return None
+    echoes.sort()
+    groups, cur = [], [echoes[0]]
+    for e in echoes[1:]:
+        (cur.append(e) if e[0] <= cur[-1][0] * 1.1 + 0.5 else (groups.append(cur), cur := [e]))
+    groups.append(cur)
+    best = max(groups, key=lambda g: sum(s for _, s in g))
+    sig = sum(s for _, s in best)
+    need = total_w * TOF_WHITE / (max_range * max_range)    # a white wall at max_range, filling the cone
+    if sig < need:
+        return None
+    dist = sum(t * s for t, s in best) / sig
+    sigma = (0.01 * dist + 0.1) * (1.0 + 2.0 * need / sig)
+    return max(0.4, dist + _rng(robot, c["name"]).gauss(0.0, sigma))
+
+
 class DistanceSensor(HardwareDevice):
     OUT_OF_RANGE_MM = 8190.0
 
     def getDistance(self, unit=DistanceUnit.CM):
         self._check()
-        c = self._robot.comp(self._name)
-        p, d = self._robot.comp_world(c)
-        dist = self._world.raycast(p, d, float(c.get("max_range", 78.0)), ignore_robot=self._robot)
-        if dist is None:
+        r, c = self._robot, self._robot.comp(self._name)
+        st = r.__dict__.setdefault("tof_state", {}).setdefault(self._name, {"t": -1.0, "v": None})
+        if self._world.time - st["t"] >= TOF_PERIOD_S or st["t"] > self._world.time:
+            st["t"], st["v"] = self._world.time, tof_measure(self._world, r, c)
+        if st["v"] is None:
             return DistanceUnit.from_inch(self.OUT_OF_RANGE_MM / 25.4, unit)
-        return DistanceUnit.from_inch(dist, unit)
+        return DistanceUnit.from_inch(st["v"], unit)
 
 
 class TouchSensor(HardwareDevice):
@@ -389,15 +453,15 @@ class IMU(HardwareDevice):
         return True
 
     def resetYaw(self):
-        self._robot.imu_offset = self._robot.th
+        self._robot.imu_offset = self._robot.imu_yaw
 
     def getRobotYawPitchRollAngles(self):
         self._check()
         r = self._robot
-        return YawPitchRollAngles((r.th - r.imu_offset + math.pi) % (2 * math.pi) - math.pi)
+        return YawPitchRollAngles((r.imu_yaw - r.imu_offset + math.pi) % (2 * math.pi) - math.pi)
 
     def getRobotAngularVelocity(self, unit=AngleUnit.DEGREES):
-        return AngularVelocity(self._robot.w, unit)
+        return AngularVelocity(self._robot.imu_rate, unit)
 
 
 class RevHubOrientationOnRobot:
@@ -419,7 +483,7 @@ class GoBildaPinpointDriver(HardwareDevice):
 
     def resetPosAndIMU(self):
         r = self._robot
-        r.odo_origin = (r.x, r.y, r.th)
+        r.odo_origin = r.pinpoint_frame()
 
     def recalibrateIMU(self):
         pass
@@ -437,11 +501,12 @@ class GoBildaPinpointDriver(HardwareDevice):
         """Tell the pinpoint the robot is currently at `pose` (in its own frame)."""
         r = self._robot
         h = pose._h
-        # choose an origin so the current robot pose maps to `pose`
-        oth = r.th - h
+        # choose an origin so the pinpoint's current estimate maps to `pose`
+        px, py, pth = r.pinpoint_frame()
+        oth = pth - h
         dx, dy = pose._x, pose._y
         c, s = math.cos(oth), math.sin(oth)
-        r.odo_origin = (r.x - (dx * c - dy * s), r.y - (dx * s + dy * c), oth)
+        r.odo_origin = (px - (dx * c - dy * s), py - (dx * s + dy * c), oth)
 
     def getPosition(self):
         self._check()
@@ -458,11 +523,10 @@ class GoBildaPinpointDriver(HardwareDevice):
         return AngleUnit.from_rad(self._robot.odo[2], unit)
 
     def getVelX(self, unit=DistanceUnit.MM):
-        r = self._robot
-        return DistanceUnit.from_inch(r.vx, unit)
+        return DistanceUnit.from_inch(self._robot.odo_vel[0], unit)
 
     def getVelY(self, unit=DistanceUnit.MM):
-        return DistanceUnit.from_inch(self._robot.vy, unit)
+        return DistanceUnit.from_inch(self._robot.odo_vel[1], unit)
 
 
 class WebcamName(HardwareDevice):
@@ -527,6 +591,63 @@ def defocus_px(c, dist_in):
         return 0.0
     a_in = float(c.get("aperture_mm", 1.4)) / 25.4
     return a_in * lens(c)[0] * abs(1.0 / dist_in - 1.0 / s)
+
+
+def _ftc_camera_axes(yaw, pitch, roll):
+    """Camera right / up / forward in the FTC robot frame (x right, y forward, z up) from setCameraPose's angles
+    (deg). All zero = camera looking straight up; pitch -90 = level, looking forward (FTC SDK convention)."""
+    def rz(v, a):
+        c, s = math.cos(a), math.sin(a)
+        return (c * v[0] - s * v[1], s * v[0] + c * v[1], v[2])
+
+    def rx(v, a):
+        c, s = math.cos(a), math.sin(a)
+        return (v[0], c * v[1] - s * v[2], s * v[1] + c * v[2])
+
+    def ry(v, a):
+        c, s = math.cos(a), math.sin(a)
+        return (c * v[0] + s * v[2], v[1], -s * v[0] + c * v[2])
+    y, p, r = (math.radians(a) for a in (yaw, pitch, roll))
+    rot3 = lambda v: rz(rx(ry(v, r), p), y)
+    return rot3((1.0, 0.0, 0.0)), rot3((0.0, -1.0, 0.0)), rot3((0.0, 0.0, 1.0))
+
+
+def robot_pose_from_tag(world, robot, c, pose, t):
+    """What the SDK's AprilTagDetection.robotPose says: (x, y, heading rad) in the field frame, or None.
+    Worked out like the SDK does, NOT from where the robot really is: the tag as the code sees it (with its lens
+    calibration errors), where the tag library says the tag is (the HIVE at match start: a tipped HIVE moves its
+    tags, so the answer is off), and where the code says the camera is (setCameraPose)."""
+    cp = getattr(robot, "cam_pose_code", {}).get(c["name"])
+    lib = getattr(world, "tag_library", {}).get(t["id"])
+    if lib is None:
+        lib = next(((p, n) for tid, p, n in world.test_tags if tid == t["id"]), None)
+    if cp is None or lib is None or pose is None:
+        return None
+    # how the tag's face is turned, as the camera sees it (the pose solver gets this from the tag's corners)
+    th = pose[2]
+    yaw = th + math.radians(c.get("yaw", 0))
+    pitch = math.radians(c.get("pitch", 0))
+    f = (math.cos(pitch) * math.cos(yaw), math.cos(pitch) * math.sin(yaw), math.sin(pitch))
+    rgt = (math.sin(yaw), -math.cos(yaw), 0.0)
+    u = (f[1] * rgt[2] - f[2] * rgt[1], f[2] * rgt[0] - f[0] * rgt[2], f[0] * rgt[1] - f[1] * rgt[0])
+    u = tuple(-v for v in u) if u[2] < 0 else u
+    n = t["normal"]
+    n_cam = (sum(a * b for a, b in zip(n, rgt)), sum(a * b for a, b in zip(n, f)), sum(a * b for a, b in zip(n, u)))
+    # camera -> robot with the code's camera pose
+    R, U, F = _ftc_camera_axes(cp[3], cp[4], cp[5])
+    to_robot = lambda a: [a[0] * R[i] + a[2] * U[i] + a[1] * F[i] for i in range(3)]     # a = (right, fwd, up)
+    P = to_robot((t["cx"], t["cy"], t["cz"]))
+    P = [P[0] + cp[0], P[1] + cp[1], P[2] + cp[2]]
+    N = to_robot(n_cam)
+    Ps, Ns = (P[1], -P[0]), (N[1], -N[0])                      # FTC robot frame -> forward, left
+    if math.hypot(*Ns) < 0.05:
+        return None
+    lp, ln = lib
+    hdg = math.atan2(ln[1], ln[0]) - math.atan2(Ns[1], Ns[0])
+    ch, sh = math.cos(hdg), math.sin(hdg)
+    x = lp[0] - (Ps[0] * ch - Ps[1] * sh)
+    y = lp[1] - (Ps[0] * sh + Ps[1] * ch)
+    return x, y, (hdg + math.pi) % (2 * math.pi) - math.pi
 
 
 def as_code_sees(t, true_k, code_k):
@@ -774,6 +895,7 @@ class AprilTagProcessor:
             d = AprilTagDetection(v["id"], AprilTagPoseFtc(v["cx"], v["cy"], v["cz"], v["tag_yaw"], 0.0, 0.0,
                                                            v["dist"], v["bearing"], v["elev"]))
             d.decisionMargin = max(5.0, 50.0 - 6.0 * v.get("blur_px", 0.0))
+            d.robotPose = robot_pose_from_tag(world, robot, c, fr.get("pose"), v)     # (x, y, heading rad) or None
             out.append(d)
         return out
 

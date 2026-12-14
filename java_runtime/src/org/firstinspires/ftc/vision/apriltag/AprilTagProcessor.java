@@ -1,4 +1,6 @@
 package org.firstinspires.ftc.vision.apriltag;
+import org.firstinspires.ftc.robotcore.external.navigation.AngleUnit;
+import org.firstinspires.ftc.robotcore.external.navigation.DistanceUnit;
 
 import ftcsim.SimVision;
 import org.firstinspires.ftc.robotcore.external.navigation.*;
@@ -26,7 +28,16 @@ public abstract class AprilTagProcessor implements VisionProcessor {
         public Builder setOutputUnits(DistanceUnit d, AngleUnit a) { p.distUnit = d; p.angleUnit = a; return this; }
         public Builder setNumThreads(int n) { return this; }
         public Builder setSuppressCalibrationWarnings(boolean b) { return this; }
-        public Builder setCameraPose(Position position, YawPitchRollAngles orientation) { p.cameraPoseSet = true; return this; }
+        /** Where the camera is on the robot (FTC robot frame: x right, y forward, z up; pitch -90 = level).
+         *  robotPose is worked out from the tag the camera saw, the tag library and THIS: a wrong value here
+         *  gives a wrong robotPose, like on the real robot. */
+        public Builder setCameraPose(Position position, YawPitchRollAngles orientation) {
+            p.cameraPoseSet = true;
+            Position in = position.toUnit(DistanceUnit.INCH);
+            p.cameraPose = new double[]{in.x, in.y, in.z, orientation.getYaw(AngleUnit.DEGREES),
+                    orientation.getPitch(AngleUnit.DEGREES), orientation.getRoll(AngleUnit.DEGREES)};
+            return this;
+        }
         public AprilTagProcessor build() { return p; }
     }
 

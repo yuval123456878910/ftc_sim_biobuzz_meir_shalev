@@ -229,7 +229,15 @@ class RobotView:
                 e = Entity(model="cube", origin_z=-0.5, color=color.rgba(1, 0.2, 0.2, 0.7), shader=unlit_shader)
                 self.beams[c["name"]] = e
             p, d = r.comp_world(c)
-            dist = world.raycast(p, d, float(c.get("max_range", 78)), ignore_robot=r) or float(c.get("max_range", 78))
+            # what the sensor reads (the code's last reading, else a new one); red = got a reading, gray = none
+            st = getattr(r, "tof_state", {}).get(c["name"])
+            if st is not None and abs(world.time - st["t"]) < 0.2:
+                dist = st["v"]
+            else:
+                from sim.hardware import tof_measure
+                dist = tof_measure(world, r, c)
+            e.color = color.rgba(1, 0.2, 0.2, 0.7) if dist is not None else color.rgba(0.6, 0.6, 0.6, 0.5)
+            dist = dist if dist is not None else float(c.get("max_range", 78))
             a = V(*p)
             b = V(p[0] + d[0] * dist, p[1] + d[1] * dist, p[2] + d[2] * dist)
             e.visible = True

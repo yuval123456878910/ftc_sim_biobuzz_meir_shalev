@@ -13,6 +13,32 @@ FREE, HELD, IN_CELL, IN_FLOWER, STAGED, GONE = 0, 1, 2, 3, 4, 5   # GONE: remove
 GRAVITY = 386.1  # in/s^2
 
 
+def _ray_box(o, d, box):
+    """Ray (origin, unit direction) against an axis-aligned box (x0,x1,y0,y1,z0,z1): (distance, outward normal)
+    where it enters, or None (also None if the ray starts inside)."""
+    tmin, tmax, axis, sign = -1e9, 1e9, 0, 1.0
+    for i in range(3):
+        lo, hi = box[2 * i], box[2 * i + 1]
+        if abs(d[i]) < 1e-12:
+            if o[i] < lo or o[i] > hi:
+                return None
+            continue
+        t1, t2 = (lo - o[i]) / d[i], (hi - o[i]) / d[i]
+        s = -1.0
+        if t1 > t2:
+            t1, t2, s = t2, t1, 1.0
+        if t1 > tmin:
+            tmin, axis, sign = t1, i, s
+        tmax = min(tmax, t2)
+        if tmin > tmax:
+            return None
+    if tmin < 0:
+        return None
+    n = [0.0, 0.0, 0.0]
+    n[axis] = sign
+    return tmin, tuple(n)
+
+
 # =========================================================================== HIVE
 class Hive:
     def __init__(self, alliance, up_side):
@@ -116,6 +142,8 @@ class World:
     def reset_field(self, preload=True):
         self.kind, self.pos, self.state = [], [], []
         self.hives = {"red": Hive("red", -1), "blue": Hive("blue", +1)}
+        # the SDK's tag library: where each tag is at the start of the match (it doesn't follow a tipped HIVE)
+        self.tag_library = {tid: (p, n) for h in self.hives.values() for tid, p, n in h.tag_poses()}
         self.flowers = [Flower(i, x, y) for i, (x, y) in enumerate(G.FLOWERS)]
         self.staged = {"red": [], "blue": []}       # nectar waiting in the alliance area
         # 4 pollen in each flower
@@ -200,8 +228,7 @@ class World:
                 ok_all = False
                 continue
             r.set_pose(x, y, th)
-            r.odo_origin = (r.x, r.y, r.th)
-            r.imu_offset = r.th                               # a real IMU reads 0 at power-up
+            r.power_up_sensors()                              # a real IMU reads 0 at power-up
             r.left_wall_ever = False
             placed.append(r)
         self.preload_robots()
@@ -774,6 +801,76 @@ class World:
         return z_lo, z_hi
 
     # ------------------------------------------------------------------ sensors
+    # How much infrared light each surface sends back (0-1), for the distance sensors. Estimates, not measured.
+    REFLECT = {"wall": 0.7, "floor": 0.35, "flower": 0.6, "hive leg": 0.5, "hive": 0.6, "robot": 0.5}
+
+    def ray_hit(self, o, d, max_dist=400.0, ignore_robot=None, include_balls=True):
+        """Like raycast, but also against the HIVE cells, and returns (distance, surface normal, reflectance,
+        what) of the nearest hit, or None. o, d: origin and unit direction (field frame, inches)."""
+        best = None
+        ox, oy, oz = o
+        dx, dy, dz = d
+        R = self.REFLECT
+
+        def take(t, n, refl, what):
+            nonlocal best
+            if 0 <= t < (best[0] if best else max_dist):
+                best = (t, n, refl, what)
+        lim = G.FIELD_HALF
+        if abs(dx) > 1e-9:
+            for wall in (lim, -lim):
+                t = (wall - ox) / dx
+                if 0 <= oz + dz * t <= G.WALL_HEIGHT:
+                    take(t, (-math.copysign(1.0, wall), 0.0, 0.0), R["wall"], "wall")
+        if abs(dy) > 1e-9:
+            for wall in (lim, -lim):
+                t = (wall - oy) / dy
+                if 0 <= oz + dz * t <= G.WALL_HEIGHT:
+                    take(t, (0.0, -math.copysign(1.0, wall), 0.0), R["wall"], "wall")
+        if dz < -1e-9:
+            take(-oz / dz, (0.0, 0.0, 1.0), R["floor"], "floor")
+        hn = math.hypot(dx, dy)
+        if hn > 1e-6:
+            ux, uy = dx / hn, dy / hn
+
+            def cyl(cx, cy, r, ztop, refl, what):
+                t2 = ray_circle_2d(ox, oy, ux, uy, cx, cy, r)
+                if t2 is not None:
+                    t = t2 / hn
+                    if 0 <= oz + dz * t <= ztop:
+                        hx, hy = ox + dx * t - cx, oy + dy * t - cy
+                        n = math.hypot(hx, hy) or 1.0
+                        take(t, (hx / n, hy / n, 0.0), refl, what)
+            for f in self.flowers:
+                cyl(f.x, f.y, G.FLOWER_TUBE_R, G.FLOWER_TOP_Z + 1, R["flower"], "flower")
+            for (lx, ly) in G.hive_leg_points(max(0.0, oz)):
+                cyl(lx, ly, 0.9, G.PIVOT_Z, R["hive leg"], "hive leg")
+            for r in self.robots:
+                if r is ignore_robot:
+                    continue
+                hit = _ray_box(to_local(ox, oy, r.x, r.y, r.th) + (oz,), rot(dx, dy, -r.th) + (dz,),
+                               (-r.hl, r.hl, -r.hw, r.hw, 0.0, r.height))
+                if hit:
+                    nx, ny = rot(hit[1][0], hit[1][1], r.th)
+                    take(hit[0], (nx, ny, hit[1][2]), R["robot"], "robot")
+        for h in self.hives.values():                   # the two cells: tilted boxes
+            lo = h.to_local(ox, oy, oz)
+            ly, lz = rot_x(dy, dz, -h.angle)
+            for side in (+1, -1):
+                hit = _ray_box(lo, (dx, ly, lz), h.cell_box(side))
+                if hit:
+                    ny, nz = rot_x(hit[1][1], hit[1][2], h.angle)
+                    take(hit[0], (hit[1][0], ny, nz), R["hive"], "HIVE")
+        if include_balls:
+            for b in np.nonzero(self.state == FREE)[0]:
+                t = ray_sphere(o, d, self.pos[b], self.radius[b])
+                if t is not None and (best is None or t < best[0]) and t < max_dist:
+                    c = self.pos[b]
+                    n = [ox + dx * t - c[0], oy + dy * t - c[1], oz + dz * t - c[2]]
+                    k = math.sqrt(sum(v * v for v in n)) or 1.0
+                    take(t, (n[0] / k, n[1] / k, n[2] / k), sum(self.ball_color(b)) / 3, "ball")
+        return best
+
     def raycast(self, o, d, max_dist=400.0, ignore_robot=None, include_balls=True):
         """3D ray against walls, floor, flowers, hive legs, robots and balls. Returns distance or None."""
         best = max_dist

@@ -6,6 +6,7 @@ The robot code's AprilTagProcessor gets exactly these detections; the Test bench
 """
 import math
 import threading
+import time
 import traceback
 from concurrent.futures import ThreadPoolExecutor
 
@@ -147,19 +148,54 @@ class RobotCamera:
         self.pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="apriltag")   # detection off the UI thread
         self.busy = set()                # cameras whose last picture is still being searched for tags
         # when the code's tags come from the rendered picture (Test bench -> Camera):
-        #   "while shooting" (default): only while a launcher's flywheel runs, else the fast geometric check
-        #   "always": every frame of the camera;  "never": always the geometric check (fastest)
-        self.mode = "while shooting"
+        #   "always" (default): every frame of the camera, like the real camera. If that drops the app under
+        #       MIN_FPS (or into slow motion) for FALLBACK_AFTER s, it falls back to "while shooting" for a while
+        #       and then tries again (see _guard)
+        #   "while shooting": only while a launcher's flywheel runs, else the fast geometric check
+        #   "never": always the geometric check (fastest)
+        self.mode = "always"
+        self.fallback_until = 0.0        # wall time until which "always" acts like "while shooting"
+        self._fallback_len = 30.0
+        self._slow_for = 0.0
+        self._fps = 60.0
         self.enabled = T.available()
         if self.enabled:
             _base().camNode.setCameraMask(MAIN_MASK)
             H.IMAGE_CAMERA = self
 
     # ---- called by the simulator (any thread)
+    MIN_FPS = 30.0
+    FALLBACK_AFTER = 3.0
+
+    def always_now(self):
+        """True while "always" really draws the picture all the time (not fallen back to "while shooting")."""
+        return self.mode == "always" and time.perf_counter() >= self.fallback_until
+
     def wants(self, robot, c):
         if not self.enabled or robot is not self.app.robot or self.app.rp or self.mode == "never":
             return False
-        return self.mode == "always" or self.shooting(robot)
+        return self.always_now() or self.shooting(robot)
+
+    def _guard(self, dt):
+        """Keep the app at MIN_FPS+: if drawing the picture all the time makes it too slow (fps under MIN_FPS
+        or the simulation in slow motion) for FALLBACK_AFTER s, draw it only while shooting for a while."""
+        if dt <= 0:
+            return
+        self._fps += (1.0 / dt - self._fps) * min(1.0, dt * 2)          # ~0.5 s average
+        if not self.always_now() or self.shooting(self.app.robot) or not getattr(self.app.robot, "cam_frames", None):
+            self._slow_for = 0.0             # only judge "always" by the frames it adds when not shooting
+            return
+        slow = self._fps < self.MIN_FPS or getattr(self.app, "sim_rate", 1.0) < 0.9
+        self._slow_for = self._slow_for + dt if slow else 0.0
+        if self._slow_for >= self.FALLBACK_AFTER:
+            self.fallback_until = time.perf_counter() + self._fallback_len
+            self._fallback_len = min(self._fallback_len * 2, 600.0)
+            self._slow_for = 0.0
+            try:
+                self.app.status(f"Camera picture only while shooting for {self._fallback_len / 2:.0f} s: "
+                                f"drawing it all the time was under {self.MIN_FPS:.0f} fps")
+            except Exception:
+                pass
 
     def frame_period(self):
         """Sim seconds between two pictures of a camera that is being drawn right now (None: none is).
@@ -192,6 +228,7 @@ class RobotCamera:
     def update(self, dt):
         if not self.enabled:
             return
+        self._guard(dt)
         robot = self.app.robot
         # 1) pictures drawn at the end of the last frame: find the tags, hand the frame to the code
         for name, rig in self.rigs.items():

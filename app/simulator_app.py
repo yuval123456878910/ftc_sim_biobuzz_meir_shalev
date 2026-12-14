@@ -897,7 +897,7 @@ class SimApp:
         if self.drag and self.drag[0] == "robot":
             r = self.drag[1]
             r.vx = r.vy = r.w = 0.0
-            r.odo_origin = (r.x, r.y, r.th)
+            r.odo_origin = r.pinpoint_frame()
             if r.dummy:
                 r.cfg["start_pose"] = {"x": r.x, "y": r.y, "heading": math.degrees(r.th)}
         self.drag = None

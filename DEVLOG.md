@@ -194,6 +194,21 @@ Overlays are recorded into replays and replay files.
 - The team's 6 ms + gain 250 makes a bright, grainy picture; tags are still found. A lens focused at 8 in loses all of them.
 - The team robot's Webcam 1 is now focused at 14 in by default, out of focus like the team reports: at 4-6 ft its Main Controller finds a tag only now and then (16 in: only the nearest tag; 12 in or less: none; 24-48 in: all). Set Focus (in) to 48 to fix it.
 
+
+### 19. Sensors measure, they don't look things up
+- **Distance sensor:** before, one perfect ray, exact to the last digit, out to 78 in. Now it works like a REV 2m (VL53L0X): a ~25° beam of 13 rays, echoes that depend on how far, how slanted and how bright the surface is, noise, and a new reading every 33 ms. It also sees the HIVE cells now.
+  - The team's sensors are 2 in above the floor. The bottom of the beam hits the floor, so a wall reads to about 55 in.
+  - The team's Wall Distance Test reads 3.1 in at 3.1 in, 28.0 in at 27.1 in, and "no reading" at 63 in.
+- **IMU:** before, the exact heading. Now it adds up the turn rate with drift (~0.7°/min) and scale error: 3.9° off after 3.6 turns.
+- **Encoders:** before, they only counted what the robot really moved. Now blocked wheels slip: backing into a wall for 2 s counts 53 in while the robot moves 3 in.
+- **Pinpoint:** before, the true pose. Now its pods add up the ground motion, with its own gyro for heading. Dragging the robot doesn't move it.
+- **AprilTag robotPose (Java):** before, the robot's TRUE position (a cheat that Qr.java's localization got for free). Now worked out from the detected tag, the tag library and `setCameraPose`, like the SDK.
+  - With the right camera mount and calibration it is exact.
+  - Without calibration it is ~4 in off. With a wrong `setCameraPose` it is 7-20 in and up to 17° off.
+- The Sensors overlay shows each distance sensor's real reading.
+- **Camera picture all the time** (default *picture always (30+ fps)*). Your code's tags come from the real picture, not geometry: 46-48 fps here, 44-45 while shooting.
+  - If the app drops under 30 fps or into slow motion for 3 s, it falls back to "picture while shooting" for 30 s, then tries again. Each further fallback lasts twice as long, up to 10 min.
+- Test bench → Lens focus has a 14 in step (the team robot's focus).
 ---
 
 ## Team code (FTC-Meir-Shalev), written by the team

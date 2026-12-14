@@ -543,9 +543,7 @@ class Robot:
         self.vx = self.vy = self.w = 0.0          # field-frame velocity
         self.stored = []                          # ball indices held by the robot
         self.left_wall_ever = False
-        self.imu_offset = 0.0
-        self.odo = [0.0, 0.0, 0.0]                # pinpoint pose (x, y, heading) relative to its reset
-        self.odo_origin = (self.x, self.y, self.th)
+        self.power_up_sensors()
         for m in self.motors.values():
             m.power = 0.0
             m.raw_tps = 0.0
@@ -569,10 +567,21 @@ class Robot:
             s.scale = (0.0, 1.0)
 
     def set_pose(self, x, y, th=None):
+        """Pick the robot up and put it down here. The IMU feels the turn; the pinpoint's pods are off the
+        ground, so it sees no movement (its gyro still feels the turn)."""
+        dth = G.wrap_angle(th - self.th) if th is not None else 0.0
         self.x, self.y = x, y
         if th is not None:
             self.th = th
         self.vx = self.vy = self.w = 0.0
+        self._free_pose = None
+        if hasattr(self, "pp_track"):
+            self.imu_yaw = G.wrap_angle(self.imu_yaw + dth)
+            self.pp_pose[2] = G.wrap_angle(self.pp_pose[2] + dth)
+            self.pp_track = [self.x, self.y, self.th]
+            ox, oy, oth = self.odo_origin
+            rx, ry = rot(self.pp_pose[0] - ox, self.pp_pose[1] - oy, -oth)
+            self.odo = [rx, ry, G.wrap_angle(self.pp_pose[2] - oth)]
 
     def corners(self, x=None, y=None, th=None):
         return obb_corners(self.x if x is None else x, self.y if y is None else y,
@@ -635,6 +644,7 @@ class Robot:
                     self.block_wheels[key] = self._wheel_power(key) * self.max_speed      # in/s at the tread
             self.vx = self.vy = self.w = 0.0
             return
+        self._cmd_vel = (tvx, tvy, tw)                 # what the motors drive the wheels toward
         a = min(1.0, dt / self.accel_time)
         self.vx += (tvx - self.vx) * a
         self.vy += (tvy - self.vy) * a
@@ -642,6 +652,67 @@ class Robot:
         self.x += self.vx * dt
         self.y += self.vy * dt
         self.th = G.wrap_angle(self.th + self.w * dt)
+        self._free_pose = (self.x, self.y, self.th)
+
+    # ---------------- sensors that measure motion (they integrate what they feel, so they drift / slip)
+    # Gyro: Control Hub IMU / Pinpoint: a small fixed bias (drift), scale error and noise on the turn rate.
+    # Wheel encoders count wheel turns: when the robot is blocked (wall, flower, HIVE leg) the wheels keep turning
+    # and slip, so the encoders keep counting (SLIP_SPIN of the speed the motors wanted; an estimate).
+    # Pinpoint odometry pods roll on the tiles: they follow the real ground motion (also when pushed), with a
+    # small scale error. All numbers are estimates (not measured on real parts).
+    GYRO_BIAS_DPS = 0.012           # ~0.7 deg/min drift, sign random per robot
+    GYRO_SCALE = 0.004              # turn 360 deg -> up to ~1.5 deg off
+    GYRO_NOISE_DPS = 0.05
+    POD_SCALE = 0.003
+    SLIP_SPIN = 0.45               # ~4 x 312 rpm motors vs tile grip on a ~30 lb robot: wheels slip near half speed
+
+    def power_up_sensors(self):
+        """Robot switched on here: the IMU reads 0, the pinpoint (0, 0, 0)."""
+        self.sensors_power_up()
+        self.imu_offset = 0.0                     # IMU yaw the code's resetYaw() made zero
+        self.odo_origin = (0.0, 0.0, 0.0)         # pinpoint pose (its own frame) its last reset made zero
+        self.odo = [0.0, 0.0, 0.0]                # pinpoint pose (x, y, heading) relative to its reset
+
+    def sensors_power_up(self):
+        import random
+        rng = random.Random(f"{self.alliance}:{self.cfg.get('name', '')}:imu")
+        self.gyro = {"bias": math.radians(rng.gauss(0.0, self.GYRO_BIAS_DPS)), "scale": rng.gauss(0.0, self.GYRO_SCALE),
+                     "pp_bias": math.radians(rng.gauss(0.0, self.GYRO_BIAS_DPS * 0.5)),
+                     "pp_scale": rng.gauss(0.0, self.GYRO_SCALE * 0.5), "rng": rng,
+                     "pod": (rng.gauss(0.0, self.POD_SCALE), rng.gauss(0.0, self.POD_SCALE))}
+        self.odo_vel = (0.0, 0.0)
+        self.imu_yaw = 0.0              # what the IMU has added up since power-up
+        self.imu_rate = 0.0
+        self.pp_track = [self.x, self.y, self.th]      # where the pinpoint last saw the robot (true pose)
+        self.pp_pose = [0.0, 0.0, 0.0]                # the pinpoint's own pose estimate (field frame, from power-up)
+
+    def _sense_motion(self, dt):
+        g = self.gyro
+        dth = G.wrap_angle(self.th - self.pp_track[2])
+        if dt > 0:
+            w = dth / dt
+            self.imu_rate = w * (1 + g["scale"]) + g["bias"] + math.radians(g["rng"].gauss(0.0, self.GYRO_NOISE_DPS))
+            self.imu_yaw = G.wrap_angle(self.imu_yaw + self.imu_rate * dt)
+        # pinpoint: pods measure the ground motion in the robot frame, its own gyro the heading
+        fwd, side = rot(self.x - self.pp_track[0], self.y - self.pp_track[1], -self.pp_track[2])
+        fwd *= 1 + g["pod"][0]
+        side *= 1 + g["pod"][1]
+        h0 = self.pp_pose[2]
+        self.pp_pose[2] = G.wrap_angle(h0 + dth * (1 + g["pp_scale"]) + g["pp_bias"] * dt)
+        hm = h0 + G.wrap_angle(self.pp_pose[2] - h0) / 2
+        ddx, ddy = rot(fwd, side, hm)
+        self.pp_pose[0] += ddx
+        self.pp_pose[1] += ddy
+        self.pp_track = [self.x, self.y, self.th]
+        ox, oy, oth = self.odo_origin
+        rx, ry = rot(self.pp_pose[0] - ox, self.pp_pose[1] - oy, -oth)
+        if dt > 0:
+            self.odo_vel = ((rx - self.odo[0]) / dt, (ry - self.odo[1]) / dt)
+        self.odo = [rx, ry, G.wrap_angle(self.pp_pose[2] - oth)]
+
+    def pinpoint_frame(self):
+        """The pinpoint's current pose estimate (field frame, from power-up): its resets are relative to this."""
+        return tuple(self.pp_pose)
 
     def after_collisions(self, dt, prev):
         """Update encoders / odometry from the motion that actually happened."""
@@ -649,10 +720,20 @@ class Robot:
         blocks = getattr(self, "on_blocks", False)
         if blocks:
             self.x, self.y, self.th = px, py, pth          # nothing pushes it off the box
+        free = getattr(self, "_free_pose", None)       # where the drive alone would have taken it
         dx, dy = self.x - px, self.y - py
         dth = G.wrap_angle(self.th - pth)
         if dt > 0:
             self.vx, self.vy, self.w = dx / dt, dy / dt, dth / dt
+        if free is not None and not blocks:
+            # blocked: the wheels keep turning and slip, so they turn more than the robot moved
+            fdx, fdy, fdth = free[0] - px, free[1] - py, G.wrap_angle(free[2] - pth)
+            if math.hypot(fdx - dx, fdy - dy) > 1e-4 or abs(fdth - dth) > 1e-5:
+                cv = getattr(self, "_cmd_vel", (0.0, 0.0, 0.0))   # stuck: the wheels spin up toward the motors' speed
+                fdx, fdy, fdth = cv[0] * dt, cv[1] * dt, cv[2] * dt
+                dx += (fdx - dx) * self.SLIP_SPIN
+                dy += (fdy - dy) * self.SLIP_SPIN
+                dth += (fdth - dth) * self.SLIP_SPIN
         fwd, side = rot(dx, dy, -self.th)
         k = (self.track + self.wheelbase) / 2
         if self.drive_type == "tank":
@@ -679,10 +760,8 @@ class Robot:
                 m.update_free(dt)
         for s in self.servos.values():
             s.update(dt)
-        # pinpoint odometry: pose relative to where it was reset
-        ox, oy, oth = self.odo_origin
-        rx, ry = rot(self.x - ox, self.y - oy, -oth)
-        self.odo = [rx, ry, G.wrap_angle(self.th - oth)]
+        # IMU and pinpoint feel the real motion (pushes by other robots too: see World.step)
+        self._sense_motion(dt)
 
     def touching_wall(self, tol=0.6):
         for cx, cy in self.corners():

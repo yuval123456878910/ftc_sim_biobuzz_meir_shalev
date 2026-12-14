@@ -222,7 +222,7 @@ class TestBench:
         self._note(g, x, y, "cam_info", 0.52, color.rgb(0.8, 0.85, 0.9))
         y -= 0.033
         rc = self.app.robot_cam
-        modes = {"picture while shooting": "while shooting", "picture always": "always",
+        modes = {"picture always (30+ fps)": "always", "picture while shooting": "while shooting",
                  "geometry only (fastest)": "never"}
         Cycle(g, x, y, 0.32, list(modes), next(k for k, v in modes.items() if v == rc.mode),
               lambda v: setattr(rc, "mode", modes[v]), h=0.026, prefix="Tags: ")
@@ -355,7 +355,7 @@ class TestBench:
         self.app.status("The robot is empty")
 
     # ------------------------------------------------------------------ actions: camera
-    FOCUS_STEPS = [0, 6, 8, 10, 12, 16, 20, 24, 30, 36, 42, 48, 60, 72, 96, 120, 144]
+    FOCUS_STEPS = [0, 6, 8, 10, 12, 14, 16, 20, 24, 30, 36, 42, 48, 60, 72, 96, 120, 144]
 
     def turn_focus(self, step):
         c = self._cam()

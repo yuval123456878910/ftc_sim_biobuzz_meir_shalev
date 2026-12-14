@@ -26,6 +26,11 @@ public final class SimVision {
                     t.portal = this;
                     if (t.lens != null) Bridge.call("I", cameraName(), Double.toString(t.lens[0]), Double.toString(t.lens[1]),
                             Double.toString(t.lens[2]), Double.toString(t.lens[3]));
+                    if (t.cameraPose != null) {
+                        double[] q = t.cameraPose;
+                        Bridge.call("P", cameraName(), Double.toString(q[0]), Double.toString(q[1]), Double.toString(q[2]),
+                                Double.toString(q[3]), Double.toString(q[4]), Double.toString(q[5]));
+                    }
                 }
             }
         }
@@ -144,6 +149,7 @@ public final class SimVision {
         public AngleUnit angleUnit = AngleUnit.DEGREES;
         public boolean cameraPoseSet = false;
         public double[] lens = null;        // setLensIntrinsics(fx, fy, cx, cy)
+        public double[] cameraPose = null;  // setCameraPose: x y z (in) yaw pitch roll (deg), FTC robot frame
         Portal portal;
         double lastTime = -1;
 
@@ -157,12 +163,15 @@ public final class SimVision {
             String r = Bridge.call("A", portal.cameraName());
             if (r.isEmpty()) return out;
             String[] recs = r.split("\u001e");
-            String[] robot = recs[0].split(" ");     // robot field pose: x y heading(rad)
-            Pose3D robotPose = new Pose3D(
-                    new Position(distUnit, distUnit.fromInches(Double.parseDouble(robot[0])), distUnit.fromInches(Double.parseDouble(robot[1])), 0, SimClock.nanos()),
-                    new YawPitchRollAngles(AngleUnit.RADIANS, Double.parseDouble(robot[2]), 0, 0, SimClock.nanos()));
             for (int i = 1; i < recs.length; i++) {
                 String[] f = recs[i].split(" ");
+                // robot field pose (x y heading-rad) worked out from this tag + tag library + setCameraPose, or "nan"
+                Pose3D robotPose = null;
+                if (f.length >= 13 && !f[10].equals("nan")) {
+                    robotPose = new Pose3D(
+                        new Position(distUnit, distUnit.fromInches(Double.parseDouble(f[10])), distUnit.fromInches(Double.parseDouble(f[11])), 0, SimClock.nanos()),
+                        new YawPitchRollAngles(AngleUnit.RADIANS, Double.parseDouble(f[12]), 0, 0, SimClock.nanos()));
+                }
                 int id = Integer.parseInt(f[0]);
                 double[] v = new double[9];
                 for (int k = 0; k < 9; k++) v[k] = Double.parseDouble(f[1 + k]);

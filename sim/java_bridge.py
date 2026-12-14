@@ -405,6 +405,9 @@ class JavaOpModeRunner:
         if op == "G":                              # GainControl.setGain(0-255)
             self.robot.__dict__.setdefault("cam_gain", {})[a[0]] = int(float(a[1]))
             return ""
+        if op == "P":                              # setCameraPose: x y z (in) yaw pitch roll (deg), FTC robot frame
+            self.robot.__dict__.setdefault("cam_pose_code", {})[a[0]] = tuple(float(v) for v in a[1:7])
+            return ""
         if op == "I":                              # setLensIntrinsics(fx, fy, cx, cy) of the camera's AprilTag processor
             self.robot.__dict__.setdefault("cam_intrinsics", {})[a[0]] = (float(a[1]), float(a[3]), float(a[4]))
             return ""
@@ -432,11 +435,11 @@ class JavaOpModeRunner:
         if method == "_ypr":
             return repr(d.getRobotYawPitchRollAngles().getYaw(AngleUnit.RADIANS))
         if method == "_angvel":
-            return repr(float(r.w))
+            return repr(float(r.imu_rate))                 # what the gyro feels (bias, noise)
         if method == "_pose":
             d._check()
-            x, y, h = r.odo
-            return " ".join(repr(float(v)) for v in (x, y, h, r.vx, r.vy, r.w))
+            x, y, h = r.odo                                # the pinpoint's own estimate, from its pods and gyro
+            return " ".join(repr(float(v)) for v in (x, y, h, r.odo_vel[0], r.odo_vel[1], r.imu_rate))
         if method == "_setpose":
             x, y, h = (float(v) for v in args)
             d.setPosition(Pose2D(DistanceUnit.INCH, x, y, AngleUnit.RADIANS, h))
@@ -462,12 +465,13 @@ class JavaOpModeRunner:
         proc._camera = cam
         dets = proc.getDetections()
         r = self.robot
-        x, y, th = proc.last_frame["pose"] if proc.last_frame else (r.x, r.y, r.th)   # pose when the picture was taken
-        recs = [f"{float(x)!r} {float(y)!r} {float(th)!r}"]
+        recs = ["-"]                          # (was the true robot pose: robotPose is now worked out per tag)
         for det in dets:
             p = det.ftcPose
+            rp = det.robotPose
+            est = [repr(float(v)) for v in rp] if rp is not None else ["nan", "nan", "nan"]
             recs.append(" ".join([str(det.id)] + [repr(float(v)) for v in (p.x, p.y, p.z, p.yaw, p.pitch, p.roll,
-                                                                              p.range, p.bearing, p.elevation)]))
+                                                                              p.range, p.bearing, p.elevation)] + est))
         return "\x1e".join(recs)
 
     # ---------------- simulator side (main thread)
