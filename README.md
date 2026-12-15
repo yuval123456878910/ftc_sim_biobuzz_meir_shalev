@@ -471,6 +471,15 @@ never changed: the build goes to the simulator's own folder. The upload stays **
 Android Studio, then press **Reload (F5)** and the simulator copies the latest version. Upload the same folder
 again any time; to remove it, delete `opmodes/<project name>`.
 
+**Your own vision processors** (a class that `implements VisionProcessor`, added to the VisionPortal next to the
+AprilTag processor) get the simulated camera's frames: `init()` once, `processFrame()` for each new frame. The
+frame is not sent pixel by pixel; a `Mat` carries what was measured on the simulated picture with real OpenCV.
+`Core.mean(frame)` gives the average brightness, and `cvtColor` → `GaussianBlur` → `Laplacian` → `Core.meanStdDev`
+gives the sharpness spread of the middle half. These are the numbers auto-brightness and lens-focus code needs.
+Drawing on the preview (`onDrawFrame`, `android.graphics`) is accepted and does nothing.
+`webcam.getCameraCharacteristics()` lists the camera's sizes (a global-shutter camera: 1280x800, 640x400,
+320x200).
+
 **Upload files...** picks single `.java` files instead: the OpModes plus every class they use, such as a drive
 class or a constants class. They're copied into `opmodes`, compiled with `javac`, and the `@Autonomous` /
 `@TeleOp` classes are selected, ready for INIT. Keep your `package org.firstinspires.ftc.teamcode;` lines as they are. Every `.java` file

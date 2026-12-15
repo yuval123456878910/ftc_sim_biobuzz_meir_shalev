@@ -1256,7 +1256,12 @@ class SimApp:
                 # the OpMode's loop runs at 60 Hz (a real Control Hub loop takes ~10-20 ms), physics at 120 Hz
                 if self.runner and self._step_count % LOOP_EVERY == 0:
                     self.runner.tick()
-                self.world.step(DT)
+                lock = getattr(self.runner, "step_lock", None)     # Java code still busy: take turns with it
+                if lock is not None:
+                    with lock:
+                        self.world.step(DT)
+                else:
+                    self.world.step(DT)
                 self.match.step(DT)
             self._last_sim_wall = time_mod.perf_counter() - t_wall
             if steps == max_steps or out_of_time:

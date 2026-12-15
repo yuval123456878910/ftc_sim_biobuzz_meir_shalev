@@ -105,10 +105,34 @@ def expose(img, brightness, gain_x, rng=None):
     if abs(brightness - 1.0) < 1e-3 and gain_x <= 1.0 + 1e-3 and READ_NOISE <= 0:
         return img
     rng = rng or np.random.default_rng()
-    f = img.astype(np.float32) * brightness
-    sigma = np.sqrt((READ_NOISE * gain_x) ** 2 + gain_x * np.clip(f, 0, 255) / SHOT_E_PER_DN)
-    f += rng.standard_normal(f.shape, dtype=np.float32) * sigma
-    return np.clip(f, 0, 255).astype(np.uint8)
+    # brightness and noise depend only on the pixel's value: two 256-entry tables instead of math on every pixel
+    v = np.clip(np.arange(256, dtype=np.float32) * brightness, 0, 255)
+    sig = np.sqrt((READ_NOISE * gain_x) ** 2 + gain_x * v / SHOT_E_PER_DN).astype(np.float32)
+    src = img if img.dtype == np.uint8 else np.clip(img, 0, 255).astype(np.uint8)
+    out = cv2.LUT(src, sig)                         # sigma of each pixel
+    out *= _noise_window(out.shape, rng)
+    out += cv2.LUT(src, v)                          # + the pixel itself
+    np.clip(out, 0, 255, out=out)
+    return out.astype(np.uint8)
+
+
+_NOISE = {}
+
+
+def _noise_window(shape, rng):
+    """Gaussian noise for one picture: a random window of a bigger noise field made once (a fresh random number
+    per pixel each picture costs more than the rest of the camera model; the windows look just as random)."""
+    key = shape
+    field = _NOISE.get(key)
+    if field is None:
+        h, w = shape[:2]
+        big = (h + 97, w + 89) + tuple(shape[2:])
+        field = _NOISE[key] = np.random.default_rng(7).standard_normal(big, dtype=np.float32)
+    h, w = shape[:2]
+    y = int(rng.integers(0, field.shape[0] - h))
+    x = int(rng.integers(0, field.shape[1] - w))
+    win = field[y:y + h, x:x + w]
+    return win if rng.integers(0, 2) else -win
 
 
 def defocus_spots(img, spots):
@@ -135,14 +159,31 @@ def defocus_spots(img, spots):
     return out
 
 
-def detect(img, lens, tag_size=3.25):
+def detect(img, lens, tag_size=3.25, decimation=1.0):
     """Find 36h11 tags in an RGB (or gray) picture. lens: (fx, cx, cy) in pixels (what the code's calibration
     says), or a horizontal FOV in degrees (centered lens). Returns a list of dicts with the FTC ftcPose values:
     x (right), y (forward), z (up) in inches, range, bearing (left +, deg), elevation (up +, deg),
     plus id, corners (pixels) and center (pixels)."""
     gray = img if img.ndim == 2 else cv2.cvtColor(img, cv2.COLOR_RGB2GRAY)
     h, w = gray.shape
-    corners, ids, _ = _get_detector().detectMarkers(gray)
+    dec = max(1.0, float(decimation or 1.0))
+    if dec > 1.01:
+        # like the SDK's decimation: look for tags in a smaller picture (faster, shorter range), then put the
+        # corners back on the full picture
+        small = cv2.resize(gray, (max(8, int(w / dec)), max(8, int(h / dec))), interpolation=cv2.INTER_AREA)
+        corners, ids, _ = _get_detector().detectMarkers(small)
+        if ids is None:
+            return []
+        sx, sy = w / small.shape[1], h / small.shape[0]
+        crit = (cv2.TERM_CRITERIA_EPS + cv2.TERM_CRITERIA_MAX_ITER, 20, 0.05)
+        fixed = []
+        for c in corners:
+            c = (c.reshape(-1, 2) * (sx, sy)).astype(np.float32)
+            cv2.cornerSubPix(gray, c, (3, 3), (-1, -1), crit)
+            fixed.append(c.reshape(1, 4, 2))
+        corners = fixed
+    else:
+        corners, ids, _ = _get_detector().detectMarkers(gray)
     if ids is None:
         return []
     if isinstance(lens, (tuple, list)):

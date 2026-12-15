@@ -29,13 +29,14 @@ public abstract class VisionPortal {
         public Builder setAutoStopLiveView(boolean b) { return this; }
         public Builder setAutoStartStreamOnBuild(boolean b) { return this; }
         public Builder setLiveViewContainerId(int id) { return this; }
-        public Builder setCameraResolution(Size s) { return this; }
+        private Size size;
+        public Builder setCameraResolution(Size s) { size = s; return this; }
         public Builder setShowStatsOverlay(boolean b) { return this; }
         public Builder addProcessor(VisionProcessor p) { processors.add(p); return this; }
         public Builder addProcessors(VisionProcessor... ps) { for (VisionProcessor p : ps) processors.add(p); return this; }
         public VisionPortal build() {
             if (camera == null) throw new IllegalStateException("VisionPortal.Builder: you must set a camera");
-            return new SimVision.Portal(camera, processors);
+            return new SimVision.Portal(camera, processors, size);
         }
     }
 

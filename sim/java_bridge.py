@@ -284,6 +284,9 @@ class JavaOpModeRunner:
         self.hw = HardwareMap(self.ctx)
         self.devices = {}
         self._cond = threading.Condition()
+        # a request from the code and a physics step never run at the same time (the code may still be busy
+        # while physics goes on: see tick)
+        self.step_lock = threading.Lock()
         self._tick = 0
         self._java_tick = 0
         self._waiting = False          # java process is blocked in sync, waiting for the next tick
@@ -331,7 +334,9 @@ class JavaOpModeRunner:
                     self._reply("R")
                     break
                 try:
-                    self._reply("R\t" + self._handle(op, f[1:]))
+                    with self.step_lock:
+                        res = self._handle(op, f[1:])
+                    self._reply("R\t" + res)
                 except OpModeStopped:
                     self._reply("K")
                 except Exception as e:
@@ -415,12 +420,36 @@ class JavaOpModeRunner:
         if op == "P":                              # setCameraPose: x y z (in) yaw pitch roll (deg), FTC robot frame
             self.robot.__dict__.setdefault("cam_pose_code", {})[a[0]] = tuple(float(v) for v in a[1:7])
             return ""
+        if op == "W":                              # AprilTagProcessor.setDecimation(d) (+ the camera width asked for)
+            # the SDK shrinks the camera's picture by d; the simulator's picture is CAM_W wide, so a 1280 wide
+            # camera with decimation 2 searches a picture as big as the simulator's own
+            from .hardware import CAM_W
+            width = float(a[2]) if len(a) > 2 and float(a[2]) > 0 else CAM_W
+            self.robot.__dict__.setdefault("cam_decimation", {})[a[0]] = max(1.0, float(a[1]) * CAM_W / width)
+            return ""
+        if op == "Y":                              # camera: "fps", or the newest frame's "t mean spread" (processors)
+            from .hardware import camera_frame
+            cam = self._device("camera", a[0])
+            comp = cam._comp() if hasattr(cam, "_comp") else self.robot.comp(a[0])
+            if comp is None:
+                return ""
+            if a[1] == "fps":
+                return repr(float(comp.get("fps", 30) or 30))
+            if a[1] == "sizes":                        # a global shutter camera (OV9281) is 1280x800 native
+                if comp.get("shutter") == "global":
+                    return "1280x800 640x400 320x200"
+                return "320x240 640x480 800x600 1280x720 1920x1080"
+            fr = camera_frame(self.world, self.robot, comp)
+            if fr.get("first"):
+                return ""
+            mean, spread = fr.get("stats") or (0.0, 0.0)
+            return f"{float(fr['t'])!r} {float(mean)!r} {float(spread)!r} 1"
         if op == "V":                              # VoltageSensor.getVoltage(): the battery, sagging under load
             return repr(float(getattr(self.robot, "v_batt", 12.8)))
         if op == "I":                              # setLensIntrinsics(fx, fy, cx, cy) of the camera's AprilTag processor
             self.robot.__dict__.setdefault("cam_intrinsics", {})[a[0]] = (float(a[1]), float(a[3]), float(a[4]))
             return ""
-        if op == "F":
+        if op == "J":                              # VisionPortal.getFps() ("F" means the OpMode finished)
             c = self.robot.comp(a[0])
             fps = float(c.get("fps", 0) or 0) if c else 0.0
             return repr(float(fps if fps > 0 else 30.0))
@@ -497,10 +526,13 @@ class JavaOpModeRunner:
             self.stop()
             return
         with self._cond:
+            busy = not self._waiting and not self._done     # still on its last loop (Thread.sleep, slow code)
             self._tick += 1
+            if busy:
+                return       # like a real robot: physics goes on with the motors as the code last set them
             self._waiting = False
             self._cond.notify_all()
-        self._wait_for_java()
+        self._wait_for_java(timeout=0.03)
 
     def start(self):
         if self.state != "init":

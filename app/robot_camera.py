@@ -262,7 +262,8 @@ class RobotCamera:
                         "focus": float(c.get("focus_in", 0) or 0),
                         "aperture_px": float(c.get("aperture_mm", 1.4)) / 25.4 * H.lens(c)[0],
                         "sensor": H.camera_sensor(r, c),
-                        "code_lens": H.code_lens(r, c)}
+                        "code_lens": H.code_lens(r, c),
+                        "decimation": getattr(r, "cam_decimation", {}).get(c["name"], 2.0)}
             rig.render()
 
     def _process(self, rig, name):
@@ -300,7 +301,13 @@ class RobotCamera:
                 return T.expose(p, bright, gain_x, rng)
             # the tags are searched in the gray picture (like the SDK); color only for the Test bench to show
             pic_gray = camera_like(T.cv2.cvtColor(img, T.cv2.COLOR_RGB2GRAY))
-            dets = T.detect(pic_gray, m["code_lens"], H.TAG_SIZE_IN)
+            # what a team's own vision processor measures on this picture (sent with the frame): the average
+            # brightness, and the spread of the sharpness filter on the middle half (gray -> 3x3 blur -> Laplacian)
+            gh, gw = pic_gray.shape[:2]
+            mid = pic_gray[gh // 4:gh // 4 + gh // 2, gw // 4:gw // 4 + gw // 2]
+            lap = T.cv2.Laplacian(T.cv2.GaussianBlur(mid, (3, 3), 0), T.cv2.CV_32F)
+            stats = (float(pic_gray.mean()), float(lap.std()))
+            dets = T.detect(pic_gray, m["code_lens"], H.TAG_SIZE_IN, m.get("decimation", 2.0))
             pic = camera_like(img) if self.want_preview == name else None
             tags = []
             for d in dets:
@@ -311,6 +318,7 @@ class RobotCamera:
                              "blur_px": m["blur"]})
             found = {t["id"] for t in tags}
             frame = {"t": m["t"], "ready": m["t"] + m["lag"], "tags": tags, "lost": len(seen_geo - found),
+                     "stats": stats,
                      "blur": m["blur"], "pose": m["pose"], "image": True}
             if st is not None:
                 st.setdefault("queue", []).append(frame)

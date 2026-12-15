@@ -15,9 +15,19 @@ public class SimMotor implements DcMotorEx {
     private boolean enabled = true;
 
     public SimMotor(String name) { this.name = name; }
-    private String d(String m, Object... a) { return Bridge.dev("motor", name, m, a); }
+    /** Last power sent: the same power again is not sent (code sets every motor every loop; each send is a
+     *  round trip to the simulator). Any other setting change sends the next power again. */
+    private double lastPower = Double.NaN;
+    private String d(String m, Object... a) {
+        if (m.startsWith("set") && !m.equals("setPower")) lastPower = Double.NaN;
+        return Bridge.dev("motor", name, m, a);
+    }
 
-    public void setPower(double p) { if (enabled) d("setPower", p); }
+    public void setPower(double p) {
+        if (!enabled || p == lastPower) { Bridge.poll(); return; }
+        lastPower = p;
+        d("setPower", p);
+    }
     public double getPower() { return Bridge.num(d("getPower")); }
     public void setDirection(Direction direction) { dir = direction; d("setDirection", direction.name()); }
     public Direction getDirection() { return dir; }

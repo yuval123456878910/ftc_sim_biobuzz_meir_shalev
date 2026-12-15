@@ -5,13 +5,18 @@ import com.qualcomm.robotcore.hardware.Servo;
 public class SimServo implements Servo {
     final String name;
     private Direction dir = Direction.FORWARD;
-    private double pos = 0;
+    private double pos = 0, sent = Double.NaN;
     public SimServo(String name) { this.name = name; }
-    public void setPosition(double p) { pos = Math.max(0, Math.min(1, p)); Bridge.dev("servo", name, "setPosition", pos); }
+    public void setPosition(double p) {
+        pos = Math.max(0, Math.min(1, p));
+        if (pos == sent) { Bridge.poll(); return; }     // unchanged: no round trip to the simulator
+        sent = pos;
+        Bridge.dev("servo", name, "setPosition", pos);
+    }
     public double getPosition() { return pos; }
-    public void setDirection(Direction d) { dir = d; Bridge.dev("servo", name, "setDirection", d.name()); }
+    public void setDirection(Direction d) { dir = d; sent = Double.NaN; Bridge.dev("servo", name, "setDirection", d.name()); }
     public Direction getDirection() { return dir; }
-    public void scaleRange(double min, double max) { Bridge.dev("servo", name, "scaleRange", min, max); }
+    public void scaleRange(double min, double max) { sent = Double.NaN; Bridge.dev("servo", name, "scaleRange", min, max); }
     public String getDeviceName() { return name; }
     public String getConnectionInfo() { return "sim"; }
     public int getPortNumber() { return 0; }

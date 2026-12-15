@@ -13,17 +13,37 @@ import java.util.*;
 import java.util.concurrent.TimeUnit;
 
 public final class SimVision {
+    static final java.util.List<Portal> portals = new java.util.ArrayList<>();
+    private static int tick = 0;
+
+    /** Every few OpMode loops: new camera frames go to the team's own vision processors. */
+    static void tickProcessors() {
+        if (portals.isEmpty() || ++tick % 2 != 0) return;
+        for (Portal p : new java.util.ArrayList<>(portals)) p.feed();
+    }
+
     public static class Portal extends VisionPortal {
         final CameraName camera;
         final Map<VisionProcessor, Boolean> enabled = new LinkedHashMap<>();
         boolean streaming = true;
-        public Portal(CameraName camera, List<VisionProcessor> processors) {
+        final List<VisionProcessor> custom = new java.util.ArrayList<>();
+        double lastFrame = -1;
+        int width = 640, height = 480;
+        public Portal(CameraName camera, List<VisionProcessor> processors) { this(camera, processors, null); }
+        public Portal(CameraName camera, List<VisionProcessor> processors, android.util.Size size) {
             this.camera = camera;
+            if (size != null) { width = size.getWidth(); height = size.getHeight(); }
             for (VisionProcessor p : processors) {
                 enabled.put(p, true);
+                if (!(p instanceof AprilTags)) {
+                    custom.add(p);
+                    p.init(width, height, null);
+                }
+                if (!portals.contains(this)) portals.add(this);
                 if (p instanceof AprilTags) {
                     AprilTags t = (AprilTags) p;
                     t.portal = this;
+                    Bridge.call("W", cameraName(), Float.toString(t.decimation), Integer.toString(width));
                     if (t.lens != null) Bridge.call("I", cameraName(), Double.toString(t.lens[0]), Double.toString(t.lens[1]),
                             Double.toString(t.lens[2]), Double.toString(t.lens[3]));
                     if (t.cameraPose != null) {
@@ -35,6 +55,23 @@ public final class SimVision {
             }
         }
         String cameraName() { return camera instanceof WebcamName ? ((WebcamName) camera).getDeviceName() : ""; }
+
+        /** A new camera frame since the last look: hand it to the team's own processors. */
+        void feed() {
+            if (!streaming || custom.isEmpty()) return;
+            boolean any = false;
+            for (VisionProcessor p : custom) any |= enabled.getOrDefault(p, false);
+            if (!any) return;
+            String[] f = Bridge.call("Y", cameraName(), "frame").split(" ");
+            if (f.length < 4) return;
+            double t = Double.parseDouble(f[0]);
+            if (t <= lastFrame) return;
+            lastFrame = t;
+            double mean = Double.parseDouble(f[1]), spread = Double.parseDouble(f[2]);
+            org.opencv.core.Mat frame = org.opencv.core.Mat.simFrame(width, height, mean, mean, mean, spread);
+            for (VisionProcessor p : custom)
+                if (enabled.getOrDefault(p, false)) p.processFrame(frame, (long) (t * 1e9));
+        }
         public void setProcessorEnabled(VisionProcessor p, boolean e) { enabled.put(p, e); }
         public boolean getProcessorEnabled(VisionProcessor p) { return enabled.getOrDefault(p, false); }
         public CameraState getCameraState() { return streaming ? CameraState.STREAMING : CameraState.CAMERA_DEVICE_READY; }
@@ -43,9 +80,14 @@ public final class SimVision {
         public void resumeStreaming() { streaming = true; }
         public void stopLiveView() { }
         public void resumeLiveView() { }
+        private float fps = -1;
+        private double fpsTime = -1;
         public float getFps() {
-            String r = Bridge.call("F", cameraName());
-            return r.isEmpty() ? 30f : (float) Double.parseDouble(r);
+            if (fpsTime == Bridge.time && fps >= 0) return fps;          // asked again in the same physics step
+            String r = Bridge.call("J", cameraName());
+            fps = r.isEmpty() ? 30f : (float) Double.parseDouble(r);
+            fpsTime = Bridge.time;
+            return fps;
         }
         final Exposure exposure = new Exposure(this);
         final Gain gain = new Gain(this);
@@ -60,7 +102,7 @@ public final class SimVision {
         }
         public CameraName getActiveCamera() { return camera; }
         public void setActiveCamera(WebcamName w) { }
-        public void close() { streaming = false; }
+        public void close() { streaming = false; portals.remove(this); }
     }
 
     /** Manual exposure goes to the simulated camera: shorter = less blur while moving. Auto = the robot config's value. */
@@ -153,15 +195,23 @@ public final class SimVision {
         Portal portal;
         double lastTime = -1;
 
-        public void setDecimation(float d) { }
+        public void setDecimation(float d) {     // the simulator looks for tags in a picture made this much smaller
+            decimation = d;
+            if (portal != null) Bridge.call("W", portal.cameraName(), Float.toString(d), Integer.toString(portal.width));
+        }
+        float decimation = 2f;
         public void setPoseSolver(PoseSolver s) { }
         public int getPerTagAvgPoseSolveTime() { return 2; }
+
+        private ArrayList<AprilTagDetection> cache = null;
+        private double cacheTime = -1;
 
         public ArrayList<AprilTagDetection> getDetections() {
             ArrayList<AprilTagDetection> out = new ArrayList<>();
             if (portal == null || !portal.streaming || !portal.getProcessorEnabled(this)) return out;
+            if (cacheTime == Bridge.time && cache != null) return new ArrayList<>(cache);   // same physics step
             String r = Bridge.call("A", portal.cameraName());
-            if (r.isEmpty()) return out;
+            if (r.isEmpty()) { cache = out; cacheTime = Bridge.time; return new ArrayList<>(out); }
             String[] recs = r.split("\u001e");
             for (int i = 1; i < recs.length; i++) {
                 String[] f = recs[i].split(" ");
@@ -183,7 +233,9 @@ public final class SimVision {
                         meta == null ? null : pose, new AprilTagPoseRaw(v[0], v[2], v[1]),
                         meta == null || !cameraPoseSet ? null : robotPose, SimClock.nanos()));
             }
-            return out;
+            cache = out;
+            cacheTime = Bridge.time;
+            return new ArrayList<>(out);
         }
 
         public ArrayList<AprilTagDetection> getFreshDetections() {

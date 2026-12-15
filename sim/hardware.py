@@ -827,8 +827,11 @@ def _cam_capture(world, robot, c):
             t["cx"], t["cy"] = -rh * math.sin(b), rh * math.cos(b)
         tags.append(as_code_sees(t, true_k, code_k))
     lag = exp / 2 + readout / 2 + CAM_PROCESS_S
+    # no picture here (geometry mode): an estimate of what a vision processor would measure on it
+    est_mean = max(0.0, min(255.0, 105.0 * bright))
+    est_spread = 14.0 * min(1.0, bright) / (1.0 + defocus_px(c, 48.0) + worst * 0.3)
     return {"t": world.time, "ready": world.time + lag, "tags": tags, "lost": lost, "blur": worst,
-            "pose": (robot.x, robot.y, robot.th)}
+            "pose": (robot.x, robot.y, robot.th), "stats": (est_mean, est_spread)}
 
 
 def _cam_update(world, robot, c, st):
@@ -905,7 +908,10 @@ class AprilTagProcessor:
             return self._p
 
     def setDecimation(self, d):
-        pass
+        cam = getattr(self, "_camera", None)
+        r = getattr(getattr(self, "_ctx", None), "robot", None)
+        if cam is not None and r is not None:
+            r.__dict__.setdefault("cam_decimation", {})[getattr(cam, "_name", "")] = float(d)
 
     def getDetections(self):
         cam = self._camera

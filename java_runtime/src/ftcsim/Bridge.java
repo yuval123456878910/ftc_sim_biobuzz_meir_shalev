@@ -72,6 +72,7 @@ public final class Bridge {
     public static void sync() {
         callsSinceSync = 0;
         apply(call("S"));
+        SimVision.tickProcessors();
     }
 
     /** Current time/flags/gamepads without waiting for a physics step (used once at startup). */
