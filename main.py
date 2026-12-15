@@ -9,6 +9,12 @@ import sys
 ROOT = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, ROOT)
 
+if sys.platform.startswith("linux"):
+    # Linux desktops run an input method (IBus / Fcitx, always on with a Hebrew or other extra layout). Panda3D
+    # sends its key presses through it, and it can swallow them: the keys then do nothing in the simulator.
+    # The simulator only needs plain keys, so it opts out of the input method (only for this window).
+    os.environ["XMODIFIERS"] = "@im=none"
+
 from ursina import Ursina  # noqa: E402
 
 ursina_app = Ursina(title="FTC BIOBUZZ Simulator", borderless=False, development_mode=False,

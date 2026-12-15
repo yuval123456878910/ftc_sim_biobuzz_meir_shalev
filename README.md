@@ -38,6 +38,9 @@ python main.py
 * You need a desktop with OpenGL; any normal desktop install has it.
 * To copy a run report to the clipboard, install `wl-clipboard` (Wayland) or `xclip` (X11). Without one the
   report is still saved in `reports/`.
+* Keys: click inside the simulator window first so it has the keyboard. The simulator turns off the input method
+  (IBus / Fcitx) for its own window, because it can swallow the key presses (common with a Hebrew or other extra
+  keyboard layout). Letter keys work whatever layout is active.
 * Gamepads: your user may need to be in the `input` group (`sudo usermod -aG input $USER`, then log in again).
 * Java OpModes: `sudo apt install openjdk-17-jdk` (or your distribution's JDK package), or Android Studio's JDK.
 
