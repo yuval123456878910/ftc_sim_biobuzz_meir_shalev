@@ -30,6 +30,27 @@ HOLD = {"GP2 RT": (2, "rt"), "GP1 RT": (1, "rt"), "GP2 A": (2, "a"), "GP1 A": (1
 # shoot-test spots: (offset of the spot around the opening's outward direction deg, distance in, robot turned off deg)
 SPOTS = [(0, 66, 20), (-25, 60, -20), (25, 72, 20), (-40, 72, -25), (40, 60, 25)]
 
+# LOSS: one number per value, lower = better. It adds up what went wrong, so values can be compared even when
+# nothing scores (a shot that misses by 4 in beats one that misses by 40 in). Change the weights here.
+LOSS = {
+    "miss": 10.0,           # each shot that does not score ...
+    "miss_per_in": 0.5,     # ... plus this per inch it passed from the opening's center (closest point)
+    "no_shot": 40.0,        # shoot test: no ball fired at all
+    "first_s": 2.0,         # shoot test: per second until the first shot
+    "turn_deg": 0.1,        # shoot test: per degree turned beyond 60 (spinning)
+    "aim_deg": 0.1,         # shoot test: per degree off the aim at the end
+    "crash": 100.0,         # the code crashed
+    "scored": -6.0,         # autonomous: each ball scored
+    "tip": -20.0,           # autonomous: each HIVE tip
+}
+LOSS_TEXT = {
+    SHOOT: "loss per spot = 10 per missed shot + 0.5 per inch it missed by + 40 if no shot + 2 per second to the "
+           "first shot + 0.1 per degree turned beyond 60 + 0.1 per degree off aim at the end + 100 if it crashed "
+           "(average of the spots)",
+    AUTO: "loss = 10 per missed shot + 0.5 per inch it missed by - 6 per ball scored - 20 per HIVE tip + 100 if "
+          "it crashed",
+}
+
 
 def _nice_step(v, integer):
     a = abs(float(v)) * 0.1
@@ -345,15 +366,20 @@ class ConstTab:
         label(g, f"OpMode: {op}\n~{n * (per + 3) / 60:.1f} min (the sim runs at its normal speed)", x, y, 0.52, GREY)
         y -= 0.045
         if self.run:
-            button(g, "Stop sweep", x, y, 0.32, 0.034, on_click=self.stop_sweep, col=BTN_STOP)
+            button(g, "Stop", x, y, 0.32, 0.034, on_click=self.stop_sweep, col=BTN_STOP)
         else:
-            button(g, "Run sweep", x, y, 0.32, 0.034, on_click=self.start_sweep, col=BTN_GO)
+            button(g, "Run sweep", x, y, 0.155, 0.034, on_click=self.start_sweep, col=BTN_GO)
+            button(g, "Find best (3 rounds)", x + 0.165, y, 0.155, 0.034, on_click=self.find_best, col=BTN_ON,
+                   text_size=0.55)
         y -= 0.042
         self.progress = label(g, self._progress_text(), x, y, 0.55, CHANGED)
         y -= 0.035
         if self.results:
             label(g, self.result_title + "\n" + self._table(), x, y, 0.5, color.rgb(0.9, 0.95, 1),
                   font="VeraMono.ttf")
+            if not self.run and self.best() is not None:
+                button(g, "Use best value", x, -0.33, 0.155, 0.03, on_click=self.use_best, col=BTN_GO, text_size=0.55)
+            label(g, "loss: lower = better (see README)", x + 0.165, -0.336, 0.45, GREY)
 
     def _to_edit(self):
         self.view = "edit"
@@ -383,11 +409,19 @@ class ConstTab:
         return r.get("msg", "")
 
     # ------------------------------------------------------------------ sweep run
-    def start_sweep(self):
+    def find_best(self):
+        """Search: sweep the range, then twice more between the best value's neighbours."""
+        self.search = {"round": 1, "rounds": 3, "rows": []}
+        self.start_sweep(keep_search=True)
+
+    def start_sweep(self, vals=None, keep_search=False):
         app = self.app
         c = self.by_key(self.sw.get("key"))
         if c is None:
             return
+        if not keep_search:
+            self.search = None
+        app.paused = False
         if app.mode != "sandbox":
             app.set_mode("sandbox")
         kind = "teleop" if self.sw["test"] == SHOOT else "auto"
@@ -395,9 +429,10 @@ class ConstTab:
             app.status(f"Pick a{'' if kind == 'auto' else ''} {'TeleOp' if kind == 'teleop' else 'Autonomous'} in the left panel first",
                        error=True)
             return
-        n = int(self.sw["steps"])
-        a, b = float(self.sw["from"]), float(self.sw["to"])
-        vals = [a + (b - a) * i / (n - 1) for i in range(n)]
+        if vals is None:
+            n = int(self.sw["steps"])
+            a, b = float(self.sw["from"]), float(self.sw["to"])
+            vals = [a + (b - a) * i / (n - 1) for i in range(n)]
         if c.type in ("int", "long", "short", "byte"):
             vals = sorted(set(int(round(v)) for v in vals))
         ov = JC.overrides()
@@ -405,7 +440,8 @@ class ConstTab:
         self.run = {"c": c, "kind": kind, "vals": vals, "vi": 0, "spots": spots, "si": 0, "phase": "compile",
                     "had": ov.get(c.key), "rows": [], "cur": [], "msg": "starting...",
                     "opmode": (app.tele_cycle if kind == "teleop" else app.auto_cycle).value}
-        self.results, self.result_title = [], ""
+        self.results = list(self.search["rows"]) if getattr(self, "search", None) else []
+        self.result_title = ""
         self.build()
 
     def stop_sweep(self, finished=False):
@@ -420,6 +456,18 @@ class ConstTab:
             JC.clear_overrides([c.key])
         else:
             JC.set_override(c, r["had"])
+        se = getattr(self, "search", None)
+        if se is not None:
+            se["rows"] += r["rows"]
+            r["rows"] = list(se["rows"])
+            nxt = self._next_round(c, se) if finished and se["round"] < se["rounds"] else None
+            if nxt:
+                se["round"] += 1
+                self.run = None
+                self.start_sweep(vals=nxt, keep_search=True)
+                self.run["had"] = r["had"]
+                return
+            self.search = None
         app.load_opmodes()
         self.dirty = False
         self.results = r["rows"]
@@ -428,6 +476,31 @@ class ConstTab:
         if self.results:
             path = self._save_report(c, r)
             app.status(("Sweep done" if finished else "Sweep stopped") + f": table saved in {path}", seconds=10)
+        self.build()
+
+    def _next_round(self, c, se):
+        """Values between the best one and its neighbours (not tried yet), for the next search round."""
+        done = sorted({v for v, m in se["rows"]})
+        best = min(((v, m) for v, m in se["rows"] if "loss" in m), key=lambda q: q[1]["loss"], default=None)
+        if best is None or len(done) < 2:
+            return None
+        i = done.index(best[0])
+        lo = done[max(0, i - 1)]
+        hi = done[min(len(done) - 1, i + 1)]
+        cand = [(lo + best[0]) / 2, (best[0] + hi) / 2]
+        if c.type in ("int", "long", "short", "byte"):
+            cand = [int(round(v)) for v in cand]
+        new = sorted({v for v in cand if all(abs(v - d) > 1e-9 for d in done)})
+        return new or None
+
+    def use_best(self):
+        c = self.by_key(self.sw.get("key"))
+        b = self.best()
+        if c is None or b is None:
+            return
+        JC.set_override(c, b[0])
+        self.dirty = True
+        self.app.status(f"{c.name} = {_fmt(c, b[0])} (best loss). Press Apply in the list to use it.", seconds=10)
         self.build()
 
     def _release(self):
@@ -441,10 +514,14 @@ class ConstTab:
         if not r:
             return
         app, w = self.app, self.app.world
+        if app.paused:
+            self._set_progress("the sweep waits: the simulator is paused (press P)")
+            return
         ph = r["phase"]
         if ph == "compile":                            # show the message one frame, then build
             v = r["vals"][r["vi"]]
-            r["msg"] = f"value {r['vi'] + 1}/{len(r['vals'])}: {_fmt(r['c'], v)}  building the code..."
+            rd = f"round {self.search['round']}/{self.search['rounds']}, " if getattr(self, "search", None) else ""
+            r["msg"] = f"{rd}value {r['vi'] + 1}/{len(r['vals'])}: {_fmt(r['c'], v)}  building the code..."
             self._set_progress(r["msg"])
             r["phase"] = "compile2"
         elif ph == "compile2":
@@ -569,6 +646,17 @@ class ConstTab:
                "tips": len(w.hives[rob.alliance].tips) - r["m"]["tips0"], "moved": r["m"]["dist"]}
         if r.get("aim") is not None:
             out["aim_err"] = abs(math.degrees(G.wrap_angle(rob.th - r["aim"])))
+        misses = [float((s.get("closest") or {}).get("dist", 60.0)) for s in shots
+                  if not (s.get("result") or "").startswith("SCORED")]
+        out["miss_in"] = sum(misses) / len(misses) if misses else None
+        L = LOSS
+        loss = L["crash"] * out["crash"] + sum(L["miss"] + L["miss_per_in"] * d for d in misses)
+        if r["kind"] == "teleop":
+            loss += L["no_shot"] if not shots else L["first_s"] * first
+            loss += L["turn_deg"] * max(0.0, out["turned"] - 60.0) + L["aim_deg"] * out.get("aim_err", 0.0)
+        else:
+            loss += L["scored"] * scored + L["tip"] * out["tips"]
+        out["loss"] = loss
         col = int((rob.x + G.FIELD_HALF) // 24)
         row = int((rob.y + G.FIELD_HALF) // 24)
         out["tile"] = "ABCDEF"[max(0, min(5, col))] + str(max(0, min(5, row)) + 1)
@@ -587,31 +675,43 @@ class ConstTab:
         tot["moved"] = runs[-1]["moved"]
         tot["tile"] = runs[-1]["tile"]
         tot["runs"] = len(runs)
+        tot["loss"] = sum(x["loss"] for x in runs) / len(runs)
+        miss = [x["miss_in"] for x in runs if x.get("miss_in") is not None]
+        tot["miss_in"] = sum(miss) / len(miss) if miss else None
         return tot
 
     def _table(self):
         c = self.by_key(self.sw.get("key"))
         shoot = self.sw["test"] == SHOOT
         if shoot:
-            head = f"{'value':>8} shots score 1st(s) maxturn spins aim"
+            head = f"  {'value':>7}  loss sc/sh miss 1st turn aim"
         else:
-            head = f"{'value':>8} shots score tips moved  end"
+            head = f"  {'value':>7}  loss sc/sh tips moved end"
+        best = self.best()
         lines = [head]
-        for v, m in self.results:
+        for v, m in sorted(self.results, key=lambda q: q[0]):
             vs = _fmt(c, v) if c else f"{v:.4g}"
+            mark = "*" if best is not None and v == best[0] else " "
             if "result" in m:
-                lines.append(f"{vs:>8} {m['result']}")
+                lines.append(f"{mark} {vs:>7}  {m['result']}")
                 continue
-            crash = "  CRASH" if m.get("crash") else ""
+            crash = " CRASH" if m.get("crash") else ""
+            miss = f"{m['miss_in']:.0f}" if m.get("miss_in") is not None else "-"
             if shoot:
                 first = f"{m['first']:.1f}" if m["first"] is not None else "-"
                 aim = f"{m['aim_err']:.0f}" if m.get("aim_err") is not None else "-"
-                lines.append(f"{vs:>8} {m['shots']:>5} {m['scored']:>5} {first:>7} {m['turned']:>6.0f}  "
-                             f"{m['spins']}/{m['runs']} {aim:>4}{crash}")
+                lines.append(f"{mark} {vs:>7} {m['loss']:5.1f} {m['scored']}/{m['shots']:<2} {miss:>4} {first:>3} "
+                             f"{m['turned']:>4.0f} {aim:>3}{crash}")
             else:
-                lines.append(f"{vs:>8} {m['shots']:>5} {m['scored']:>5} {m['tips']:>4} {m['moved']:>5.0f}  "
-                             f"{m['tile']}{crash}")
-        return "\n".join(lines[:12])
+                lines.append(f"{mark} {vs:>7} {m['loss']:5.1f} {m['scored']}/{m['shots']:<2} {m['tips']:>4} "
+                             f"{m['moved']:>5.0f} {m['tile']}{crash}")
+        if best is not None:
+            lines.append(f"* best: {_fmt(c, best[0]) if c else best[0]} (loss {best[1]['loss']:.1f})")
+        return "\n".join(lines[:16])
+
+    def best(self):
+        ok = [(v, m) for v, m in self.results if "loss" in m]
+        return min(ok, key=lambda q: q[1]["loss"]) if ok else None
 
     def _save_report(self, c, r):
         folder = os.path.join(self.app.root_dir, "reports")
@@ -625,25 +725,36 @@ class ConstTab:
                  f"* Test: {'TeleOp at ' + str(len(r['spots'])) + ' spots near the HIVE, holding ' + self.sw['hold'] + ' for ' + str(int(self.sw['secs'])) + ' s each (robot turned 20-25 deg away from aiming)' if shoot else 'the autonomous from the start pose (30 s)'}",
                  f"* Camera tags: {getattr(self.app.robot_cam, 'mode', '?')} (Test bench > Camera)",
                  "* The Java files were not changed: the simulator compiled a copy with each value.", ""]
+        ok = [(v, m) for v, m in r["rows"] if "loss" in m]
+        best = min(ok, key=lambda q: q[1]["loss"]) if ok else None
+        if best is not None:
+            lines += [f"**Best value: {_fmt(c, best[0])}** (loss {best[1]['loss']:.1f}; in the file now: "
+                      f"{_fmt(c, JC.edit_value(c))})", ""]
         if shoot:
-            lines += ["| value | shots | scored | first shot (s, avg) | most turned (deg) | spun around | aim error at end (deg, avg) | crashed |",
-                      "|---|---|---|---|---|---|---|---|"]
+            lines += ["| value | loss | scored / shots | missed by (in, avg) | first shot (s, avg) | most turned (deg) "
+                      "| spun around | aim error at end (deg, avg) | crashed |",
+                      "|---|---|---|---|---|---|---|---|---|"]
         else:
-            lines += ["| value | shots | scored | HIVE tips | drove (in) | ended on tile | crashed |",
-                      "|---|---|---|---|---|---|---|"]
-        for v, m in r["rows"]:
+            lines += ["| value | loss | scored / shots | missed by (in, avg) | HIVE tips | drove (in) | ended on tile "
+                      "| crashed |", "|---|---|---|---|---|---|---|---|"]
+        for v, m in sorted(r["rows"], key=lambda q: q[0]):
+            vs = f"**{_fmt(c, v)}**" if best is not None and v == best[0] else _fmt(c, v)
             if "result" in m:
-                lines.append(f"| {_fmt(c, v)} | {m['result']} |")
+                lines.append(f"| {vs} | {m['result']} |")
                 continue
+            miss = "-" if m.get("miss_in") is None else f"{m['miss_in']:.0f}"
             if shoot:
-                lines.append(f"| {_fmt(c, v)} | {m['shots']} | {m['scored']} | "
-                             f"{'-' if m['first'] is None else f'{m['first']:.2f}'} | {m['turned']:.0f} | "
-                             f"{m['spins']}/{m['runs']} | {'-' if m['aim_err'] is None else f'{m['aim_err']:.1f}'} | "
-                             f"{'yes' if m['crash'] else 'no'} |")
+                first = "-" if m["first"] is None else f"{m['first']:.2f}"
+                aim = "-" if m.get("aim_err") is None else f"{m['aim_err']:.1f}"
+                lines.append(f"| {vs} | {m['loss']:.1f} | {m['scored']} / {m['shots']} | {miss} | {first} | "
+                             f"{m['turned']:.0f} | {m['spins']}/{m['runs']} | {aim} | {'yes' if m['crash'] else 'no'} |")
             else:
-                lines.append(f"| {_fmt(c, v)} | {m['shots']} | {m['scored']} | {m['tips']} | {m['moved']:.0f} | "
-                             f"{m['tile']} | {'yes' if m['crash'] else 'no'} |")
-        lines += ["", "\"spun around\": runs where the robot turned more than 270 deg in total."]
+                lines.append(f"| {vs} | {m['loss']:.1f} | {m['scored']} / {m['shots']} | {miss} | {m['tips']} | "
+                             f"{m['moved']:.0f} | {m['tile']} | {'yes' if m['crash'] else 'no'} |")
+        lines += ["", "**Loss** (lower = better): " + LOSS_TEXT[SHOOT if shoot else AUTO] + ". The weights are in "
+                  "`LOSS` in `app/const_tab.py`.", "",
+                  "\"spun around\": runs where the robot turned more than 270 deg in total. \"missed by\": how close the "
+                  "missed shots came to the center of the HIVE opening."]
         with open(path, "w", encoding="utf-8") as f:
             f.write("\n".join(lines) + "\n")
         return os.path.relpath(path, self.app.root_dir)

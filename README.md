@@ -310,6 +310,19 @@ compiles a copy (in `opmodes/.java_tuned/`) with your new values. The values are
 
   The results show in the tab and are saved to `reports/sweep_<NAME>_<time>.md`. Afterwards the constant goes
   back to the value it had before the sweep.
+* **Loss** (lower = better): each tested value gets one number that adds up what went wrong. It can compare
+  values even when no shot scores, because a near miss counts less than a far one. The best value is marked `*`.
+
+  | Test | Loss |
+  |---|---|
+  | Shoot test (per spot, averaged) | 10 per missed shot + 0.5 per inch the shot missed the opening's center by + 40 if no shot + 2 per second until the first shot + 0.1 per degree turned beyond 60° (spinning) + 0.1 per degree off aim at the end + 100 if the code crashed |
+  | Autonomous | 10 per missed shot + 0.5 per inch it missed by − 6 per ball scored − 20 per HIVE tip + 100 if it crashed |
+
+  The weights are in `LOSS` at the top of `app/const_tab.py`, if your team cares about something else.
+* **Find best (3 rounds)** uses the loss to improve a constant by itself. It runs the sweep, then tests between
+  the best value and its neighbours, twice more. **Use best value** sets the constant to the value with the
+  lowest loss; press **Apply** in the list to use it. It never changes your Java files. Copy the value into
+  your code yourself if you like it.
 
   | Test | Columns |
   |---|---|
