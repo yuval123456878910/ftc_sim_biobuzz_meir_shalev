@@ -42,7 +42,15 @@ python main.py
   (IBus / Fcitx) for its own window, because it can swallow the key presses (common with a Hebrew or other extra
   keyboard layout). Letter keys work whatever layout is active.
 * Gamepads: your user may need to be in the `input` group (`sudo usermod -aG input $USER`, then log in again).
-* Java OpModes: `sudo apt install openjdk-17-jdk` (or your distribution's JDK package), or Android Studio's JDK.
+* Java OpModes need a full JDK (with `javac`), not only a Java runtime (JRE):
+  * Arch / Omarchy / Manjaro: `sudo pacman -S jdk-openjdk`
+  * Ubuntu / Debian: `sudo apt install openjdk-17-jdk`
+
+  Without a JDK, none of the Java OpModes (Drive Main, Parking, Main Controller ...) appear, and the left panel
+  says so.
+* Laggy? The frame rate is in the bottom-right corner (30+ is fine). If the simulator says it draws "without a
+  graphics driver" (software rendering), install your graphics card's driver: on Arch / Omarchy for example
+  `sudo pacman -S mesa vulkan-intel` (Intel), `mesa vulkan-radeon` (AMD), or the `nvidia` packages (NVIDIA).
 
 ### macOS notes (not tested yet)
 

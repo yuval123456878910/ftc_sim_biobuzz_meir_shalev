@@ -191,8 +191,13 @@ def load_java_opmodes(folder):
         return [], [], []
     jdk = find_jdk()
     if not jdk:
-        return [], [], ["Found .java OpModes but no Java JDK. Install a JDK (17 or newer, e.g. from "
-                        "adoptium.net) or Android Studio, then press Reload."]
+        import sys
+        how = ("Linux: 'sudo pacman -S jdk-openjdk' (Arch, Omarchy, Manjaro) or 'sudo apt install openjdk-17-jdk' "
+               "(Ubuntu, Debian). A 'jre' package alone is not enough: it has no javac."
+               if sys.platform.startswith("linux") else
+               "Install a JDK (17 or newer, e.g. from adoptium.net) or Android Studio.")
+        return [], [], ["Found .java OpModes but no Java JDK (javac), so the Java OpModes (Drive Main, Parking, "
+                        "Main Controller ...) can't load. " + how + " Then press Reload."]
     javac, java = jdk
     try:
         runtime = _runtime(javac)

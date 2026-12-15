@@ -280,6 +280,11 @@ class SimApp:
                               color=color.rgb(0.75, 0.75, 0.78))
         self.status_label = Text("", parent=camera.ui, position=(0, -0.395), origin=(0, 0), scale=0.85,
                                  color=color.rgb(1, 0.9, 0.4))
+        # frame rate (bottom right), so a slow computer is easy to spot
+        self.fps_label = Text("", parent=camera.ui, position=(a / 2 - 0.012, -0.482), origin=(0.5, -0.5), scale=0.62,
+                              color=color.rgb(0.7, 0.72, 0.76))
+        self._fps_n, self._fps_t = 0, time_mod.perf_counter()
+        self.software_gl = self._check_renderer()
         self.set_mode("sandbox")
 
     def status(self, text, error=False, seconds=7.0):
@@ -1142,6 +1147,7 @@ class SimApp:
         self.const_tab.tick()
         self.draw_overlays_live()
         self._extra = None
+        self._count_fps()
         self.hud_timer -= time.dt
         if self.hud_timer <= 0:
             self.hud_timer = 0.1
@@ -1624,6 +1630,34 @@ class SimApp:
                     f"({n} shot{'s' if n != 1 else ''})" + (" and copied - paste it into an AI chat with your code."
                                                            if copied else "."), seconds=12)
         return md
+
+    def _check_renderer(self):
+        """Warn when the computer draws without a graphics driver (software OpenGL: everything is slow)."""
+        import builtins
+        try:
+            gsg = builtins.base.win.getGsg()
+            name = f"{gsg.getDriverVendor()} {gsg.getDriverRenderer()}"
+        except Exception:
+            return False
+        soft = any(w in name.lower() for w in ("llvmpipe", "softpipe", "software", "swrast", "gdi generic",
+                                               "microsoft basic render"))
+        if soft:
+            self.status(f"This computer draws without a graphics driver ({name.strip()}), so the simulator is slow. "
+                        "Install your graphics card's driver (on Linux: the mesa / vulkan driver for it).",
+                        error=True, seconds=30)
+        return soft
+
+    def _count_fps(self):
+        self._fps_n += 1
+        now = time_mod.perf_counter()
+        if now - self._fps_t >= 0.5:
+            fps = self._fps_n / (now - self._fps_t)
+            self._fps_n, self._fps_t = 0, now
+            txt = f"{fps:.0f} fps"
+            if self.software_gl:
+                txt += " (no graphics driver)"
+            self.fps_label.text = txt
+            self.fps_label.color = (color.rgb(1, 0.5, 0.45) if fps < 30 else color.rgb(0.7, 0.72, 0.76))
 
     def update_hud(self):
         if getattr(self, "key_test", False):
