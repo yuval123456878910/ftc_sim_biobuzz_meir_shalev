@@ -425,6 +425,8 @@ Click **Report** in the top bar to save it. At the end of a match it is saved au
     device in `/dev/input`, which skips Wayland / Hyprland entirely, so no key gets lost, mixed up or stuck.
     Your user must be in the `input` group (`sudo usermod -aG input $USER`, then log out and in). Windows:
     `GetAsyncKeyState`. Keys count only while the simulator window is in front. Nothing extra to install.
+    If it doesn't see the keys you press (3 presses in a row), the simulator goes back to Panda3D by position
+    by itself and says so.
 
   The choice is saved in `tuning/keys.json` (this PC only).
 * **Robot moves by itself / can't be controlled** (seen on Linux):
@@ -432,7 +434,8 @@ Click **Report** in the top bar to save it. At the end of a match it is saved au
     report a device that isn't a gamepad (a motion sensor, some mouse or keyboard receivers) as one. If a stick
     says MOVING while nobody touches it, press **Gamepads: off** (saved on that PC).
   * When the simulator window loses focus (clicked away, Alt-Tab), every key is let go, so a key release lost
-    on the way (Wayland) can't keep the robot driving.
+    on the way (Wayland) can't keep the robot driving. Some desktops report the focus wrongly (it flickers, or
+    keys arrive while it says "in the back"); the simulator notices and stops using it.
 * **Keys mixed up on another computer** (W does nothing, A turns, buttons swapped): the simulator reads letter
   keys by their *position*, so they work with a Hebrew layout too. Some computers (some Linux setups, remote
   desktops, virtual machines, Macs) report positions wrongly. The simulator notices this after a couple of key

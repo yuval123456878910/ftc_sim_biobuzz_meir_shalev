@@ -135,6 +135,11 @@ class SimApp:
         self.key_binds = keymap.load_binds()      # keyboard key for each gamepad control (Keys tab)
         self.use_gamepads = keymap.load_gamepads_on()
         self._had_focus = True
+        self.focus_trust = True                    # False once the window's focus reports are shown to be wrong
+        self._focus_flips = []
+        self._direct_seen = 0.0                   # last time System direct saw a key held
+        self._direct_wait = []                    # times of key presses the window got (System direct check)
+        self._direct_misses = 0
         self.direct_keys = None                   # "System direct" keyboard reader (Keys tab)
         self._direct_prev = set()
         self.reader_choice = keymap.READERS[0]
@@ -902,6 +907,11 @@ class SimApp:
     def on_input(self, key):
         if self.typing():
             return
+        if len(key) == 1 or key.endswith("arrow"):              # a key press reached the window
+            if self._window_focused() is False:
+                self._distrust_focus("a key arrived while it said the window was in the back")
+            if self.direct_keys is not None:
+                self._direct_wait.append(time_mod.perf_counter())
         if self.keys_tab.capturing and (self.direct_keys is None or key == "escape") and self.keys_tab.on_key(key):
             return
         if self.keys_tab.capturing and self.direct_keys is not None:
@@ -1094,17 +1104,29 @@ class SimApp:
     def _focus_guard(self):
         """Window lost the keyboard (clicked away, Alt-Tab): let go of every key. On Wayland desktops the key
         release can get lost on the way, and the robot would keep driving on a key that is no longer held."""
+        if not self.focus_trust:
+            return
         fg = self._window_focused()
         if fg is None:
             return
         if fg != self._had_focus:
             self._had_focus = fg
+            now = time_mod.perf_counter()
+            self._focus_flips = [t for t in self._focus_flips if now - t < 3.0] + [now]
+            if len(self._focus_flips) > 6:          # flickering: this desktop doesn't report focus properly
+                self._distrust_focus("the window's focus flickers")
+                return
             if not fg:
                 from ursina import held_keys
                 for k in list(held_keys.keys()):
                     if not k.startswith("gamepad") and held_keys[k]:
                         held_keys[k] = 0
                 self.key_reader._held.clear()
+
+    def _distrust_focus(self, why):
+        if self.focus_trust:
+            self.focus_trust = False
+            print(f"[keys] not using the window focus any more: {why}")
 
     @staticmethod
     def _window_focused():
@@ -1149,7 +1171,25 @@ class SimApp:
         if d is None:
             return
         from ursina import held_keys
-        held = d.poll() if self._window_focused() is not False else set()
+        held = d.poll()
+        if self.focus_trust and self._window_focused() is False:
+            held = set()
+        now = time_mod.perf_counter()
+        if held:
+            self._direct_seen = now
+            self._direct_misses = 0
+        for t in [t for t in self._direct_wait if now - t > 0.3]:      # the window got a key press 0.3 s ago:
+            self._direct_wait.remove(t)                                # did the direct reader see a key then?
+            if self._direct_seen < t - 0.05:
+                self._direct_misses += 1
+        if self._direct_misses >= 3:
+            self._direct_misses = 0
+            name = d.name
+            self.set_reader(keymap.READERS[0], save=True)
+            self.status(f"System direct didn't see your key presses ({name}), so the simulator went back to "
+                        "Panda3D by position.", error=True, seconds=20)
+            self.keys_tab.build()
+            return
         for n in keymap.DIRECT_NAMES:
             held_keys[n] = 1 if n in held else 0
         for n in held - self._direct_prev:              # a new press: the Keys tab may be waiting for one
