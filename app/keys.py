@@ -442,10 +442,25 @@ class Controllers:
         self.base = builtins.base
         self.on_note = on_note or (lambda t: None)
         self.slots = []                     # FTC gamepad number (1, 2, or 0 = not used) per controller
+        self.rested = set()
         self.names = []
         self.base.accept("connect-device", self._changed, [True])
         self.base.accept("disconnect-device", self._changed, [False])
         self.refresh(note=False)
+
+    @staticmethod
+    def real_gamepad(dev):
+        """False for devices that only look like a gamepad: on Linux a PS4-style controller (like the REV USB
+        gamepad) also shows up as its motion sensor (it reads gravity: the robot would drive by itself) and its
+        touchpad."""
+        name = (getattr(dev, "name", "") or "").lower()
+        if any(w in name for w in ("motion sensor", "touchpad", "accelerometer", "gyro")):
+            return False
+        try:
+            from panda3d.core import GamepadButton
+            return dev.findButton(GamepadButton.face_a()).known or dev.findButton(GamepadButton.face_b()).known
+        except Exception:
+            return True
 
     @staticmethod
     def prefix(i):
@@ -458,13 +473,14 @@ class Controllers:
             from ursina import gamepad as ug
         except Exception:
             return
-        devs = list(self.base.devices.getDevices(InputDevice.DeviceClass.gamepad))
+        devs = [d for d in self.base.devices.getDevices(InputDevice.DeviceClass.gamepad) if self.real_gamepad(d)]
         old = dict(_load_slots())
         old.update(dict(zip(self.names, self.slots)))
         for k in [k for k in list(held_keys.keys()) if k.startswith("gamepad")]:
             held_keys[k] = 0
         input_handler.gamepads = devs
         ug.connect_all()
+        self.rested = set()                  # (controller, axis) seen at rest: only those count
         self.names = [getattr(d, "name", "") or f"controller {i + 1}" for i, d in enumerate(devs)]
         slots, used = [], set()
         for n in self.names:                 # a remembered choice; a new controller fills gamepad 1, then 2
@@ -493,6 +509,19 @@ class Controllers:
                 self.slots[j] = old
         self.slots[i] = g
         _save_slots(dict(zip(self.names, self.slots)))
+
+    def axis(self, i, name):
+        """Controller i's axis value, but 0 until the axis has been seen at rest (near 0) once: a stick that
+        reads -1 (or gravity) without anyone touching it never rests, so it can't drive the robot."""
+        from ursina import held_keys
+        v = held_keys[f"{self.prefix(i)} {name}"]
+        key = (i, name)
+        if key not in self.rested:
+            if abs(v) < 0.2:
+                self.rested.add(key)
+            else:
+                return 0.0
+        return v
 
     def index_for(self, g):
         """Controller index that is FTC gamepad g, or None."""

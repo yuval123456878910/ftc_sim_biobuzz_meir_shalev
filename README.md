@@ -410,6 +410,9 @@ Click **Report** in the top bar to save it. At the end of a match it is saved au
   or **Start + B** (gamepad 2), like on the Driver Station, or pick it in the **Keys** tab. Controllers can be
   plugged in while the simulator runs. Example: drive with the keyboard (gamepad 1, F2) and shoot with one
   controller as gamepad 2 (Start + B).
+  * So nothing drives the robot by itself: on Linux a PS4-style controller also shows up as its motion sensor
+    and touchpad; those are skipped. A stick or trigger counts only after it has been at rest (near 0) once, so
+    a stick that reads -1 (or gravity) before anyone touches it is ignored.
 * **Keyboard:** it stands in for a gamepad: W/A/S/D left stick, arrow keys right stick, K=A (cross), L=B (circle),
   J=X (square), I=Y (triangle), Q/E bumpers, Z/C triggers, T/G/F/H dpad, Enter=start, Backspace=back.
   The **Keys:** button at the top (or **F2**) picks which gamepad it controls: **GP1**, **GP2**, or **Both**.

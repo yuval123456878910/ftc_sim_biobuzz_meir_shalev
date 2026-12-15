@@ -1069,8 +1069,13 @@ class SimApp:
                                   (self.gamepad2, 2, target in ("GP2", "Both"))):
             idx = ctl.index_for(num) if ctl is not None else (num - 1)
             prefix = keymap.Controllers.prefix(idx) if idx is not None else None
-            p = ((lambda name, prefix=prefix: hk[f"{prefix} {name}"]) if self.use_gamepads and prefix
-                 else (lambda name: 0))
+            if self.use_gamepads and prefix and ctl is not None:
+                p = (lambda name, i=idx: ctl.axis(i, name) if (" stick " in f" {name} " and name.endswith((" x", " y")))
+                     or name.endswith("trigger") else hk[f"{keymap.Controllers.prefix(i)} {name}"])
+            elif self.use_gamepads and prefix:
+                p = (lambda name, prefix=prefix: hk[f"{prefix} {name}"])
+            else:
+                p = (lambda name: 0)
             axes = {
                 "left_stick_x": p("left stick x"), "left_stick_y": -p("left stick y"),
                 "right_stick_x": p("right stick x"), "right_stick_y": -p("right stick y"),
