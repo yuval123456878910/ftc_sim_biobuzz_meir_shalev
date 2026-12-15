@@ -140,6 +140,7 @@ class SimApp:
         self._direct_seen = 0.0                   # last time System direct saw a key held
         self._direct_wait = []                    # times of key presses the window got (System direct check)
         self._direct_misses = 0
+        self._spin_since = None
         self.direct_keys = None                   # "System direct" keyboard reader (Keys tab)
         self._direct_prev = set()
         self.reader_choice = keymap.READERS[0]
@@ -1076,14 +1077,16 @@ class SimApp:
                 "dpad_right": p("dpad right"), "start": p("start"), "back": p("back"),
                 "left_stick_button": p("left stick"), "right_stick_button": p("right stick"),
             }
+            if gp is self.gamepad1:
+                self._pad_axes = dict(axes)           # the gamepad's own sticks, before the keyboard (drift check)
             if use_keys:
                 for a_, v in keys_axes.items():
                     if v:
                         axes[a_] = v if not a_.endswith("trigger") else max(v, axes[a_])
                 for b_, v in keys_btn.items():
                     btn[b_] = btn[b_] or v
-            for a_ in axes:                    # small dead-zone like the real driver station
-                if abs(axes[a_]) < 0.05:
+            for a_ in axes:                    # dead-zone: worn sticks don't rest exactly at 0 (stick drift)
+                if abs(axes[a_]) < (0.05 if a_.endswith("trigger") else 0.15):
                     axes[a_] = 0.0
             for f_, v in self.bench.virtual(1 if gp is self.gamepad1 else 2).items():   # Test bench clicks
                 if f_ in axes:
@@ -1776,10 +1779,43 @@ class SimApp:
                         error=True, seconds=30)
         return soft
 
+    def _spin_check(self, running):
+        """W held alone (keyboard says: straight ahead) but the robot turns: say what turns it."""
+        from ursina import held_keys
+        b = self.key_binds
+        only_w = held_keys[b.get("ls_up", "w")] and not any(
+            held_keys[b.get(c, "")] for c in ("ls_left", "ls_right", "rs_left", "rs_right", "ls_down"))
+        now = time_mod.perf_counter()
+        if not (running and only_w and abs(self.robot.w) > math.radians(15)):
+            self._spin_since = None
+            return
+        if self._spin_since is None:
+            self._spin_since = now
+            return
+        if now - self._spin_since < 0.8 or now - getattr(self, "_spin_hint_t", 0) < 15:
+            return
+        self._spin_hint_t = now
+        pad = getattr(self, "_pad_axes", {}) or {}
+        drift = {k: v for k, v in pad.items() if "stick" in k and abs(v) > 0.05}
+        weak = {n: m.power_limit for n, m in self.robot.motors.items() if m.is_drive and m.power_limit < 0.999}
+        if drift and self.use_gamepads:
+            what = ", ".join(f"{k.replace('_', ' ')} {v:+.2f}" for k, v in drift.items())
+            self.status(f"The robot turns because a gamepad stick is not at rest ({what}). Nobody touching it? "
+                        "Keys tab > Gamepads: off.", error=True, seconds=15)
+        elif weak:
+            what = ", ".join(f"{n} {v * 100:.0f} %" for n, v in weak.items())
+            self.status(f"The robot curves because a drive motor has a lower Max power ({what}). Robot Editor > "
+                        "Motors > Max power 100 % to fix it (or keep it to practice with a weak motor).",
+                        error=True, seconds=15)
+        else:
+            self.status("The robot turns while only W is held: check that nothing else is pressed (Keys tab > "
+                        "Pressed now) and that your code doesn't turn the robot by itself.", seconds=12)
+
     def _drive_hint(self):
         """Keyboard driving keys held but no OpMode runs: the robot can't move. Say why (once a while)."""
         r = self.runner
         running = r is not None and r.state == "running"
+        self._spin_check(running)
         g = self.gamepad1 if self.keys_target in ("GP1", "Both") else self.gamepad2
         moving = any(abs(getattr(g, f, 0.0) or 0.0) > 0.5 for f in ("left_stick_x", "left_stick_y", "right_stick_x"))
         now = time_mod.perf_counter()

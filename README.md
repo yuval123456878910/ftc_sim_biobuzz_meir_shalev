@@ -429,6 +429,12 @@ Click **Report** in the top bar to save it. At the end of a match it is saved au
     by itself and says so.
 
   The choice is saved in `tuning/keys.json` (this PC only).
+* **W drives straight but the robot also spins:** the simulator tells you why after a second:
+  * a gamepad stick that isn't at rest (stick drift, or a device that isn't a gamepad); switch **Gamepads: off**
+    in the Keys tab;
+  * or a drive motor with a lower **Max power** in the Robot Editor.
+
+  Small stick drift (under 0.15) is ignored.
 * **Robot moves by itself / can't be controlled** (seen on Linux):
   * The Keys tab lists every gamepad the simulator found, with its live stick values. Some Linux computers
     report a device that isn't a gamepad (a motion sensor, some mouse or keyboard receivers) as one. If a stick
