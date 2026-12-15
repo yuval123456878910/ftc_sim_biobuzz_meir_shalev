@@ -208,11 +208,12 @@ def save_binds(binds, gamepads=None):
     p = _binds_file()
     if gamepads is None:
         gamepads = load_gamepads_on()
+    reader = load_reader()
     os.makedirs(os.path.dirname(p), exist_ok=True)
     with open(p, "w", encoding="utf-8") as f:
         json.dump({"note": "Keyboard keys for the gamepad controls (Keys tab). Key names are what this computer "
-                           "sends for the key.", "binds": binds, "gamepads": bool(gamepads)}, f, indent=2,
-                  ensure_ascii=False)
+                           "sends for the key.", "binds": binds, "gamepads": bool(gamepads), "reader": reader},
+                  f, indent=2, ensure_ascii=False)
 
 
 def gamepad_info():
@@ -234,3 +235,165 @@ def key_label(name):
             "right shift": "R Shift", "left control": "L Ctrl", "right control": "R Ctrl",
             "<": "less", ">": "greater"}.get(name, name.upper()
                                                                                                 if len(name) == 1 else name)
+
+
+# --------------------------------------------------------------------------- "System direct" keyboard reader
+# Reads which keys are held straight from the operating system, every frame, instead of from the 3D window's key
+# events. No extra library. Linux: the keyboard devices in /dev/input (works under Wayland / Hyprland, needs the
+# user in the "input" group). Windows: GetAsyncKeyState. Keys count only while the simulator window is in front.
+_LINUX_CODES = {1: "escape", 14: "backspace", 15: "tab", 28: "enter", 57: "space", 42: "left shift",
+                54: "right shift", 29: "left control", 97: "right control", 103: "up arrow", 105: "left arrow",
+                106: "right arrow", 108: "down arrow", 11: "0"}
+_LINUX_CODES.update({2 + i: str(i + 1) for i in range(9)})
+for _code, _row in ((16, "qwertyuiop"), (30, "asdfghjkl"), (44, "zxcvbnm")):
+    _LINUX_CODES.update({_code + i: ch for i, ch in enumerate(_row)})
+_LINUX_CODES.update({59 + i: f"f{i + 1}" for i in range(10)})
+_LINUX_CODES.update({87: "f11", 88: "f12"})
+
+_WIN_VK = {"escape": 0x1B, "backspace": 0x08, "tab": 0x09, "enter": 0x0D, "space": 0x20, "left shift": 0xA0,
+           "right shift": 0xA1, "left control": 0xA2, "right control": 0xA3, "up arrow": 0x26, "left arrow": 0x25,
+           "right arrow": 0x27, "down arrow": 0x28}
+_WIN_VK.update({ch: ord(ch.upper()) for ch in "abcdefghijklmnopqrstuvwxyz0123456789"})
+_WIN_VK.update({f"f{i}": 0x6F + i for i in range(1, 13)})
+
+DIRECT_NAMES = sorted(set(_LINUX_CODES.values()) | set(_WIN_VK))
+
+
+class DirectKeys:
+    """Held keys read from the operating system. start() returns None, or a message why it can't work here."""
+
+    def __init__(self):
+        self.ok = False
+        self.held = set()
+        self._codes = set()
+        self._files = []
+        self._thread = None
+        self._stop = False
+        self.name = ""
+
+    def start(self):
+        import sys
+        if sys.platform.startswith("win"):
+            import ctypes
+            self._gaks = ctypes.windll.user32.GetAsyncKeyState
+            self.ok, self.name = True, "Windows (GetAsyncKeyState)"
+            return None
+        if sys.platform.startswith("linux"):
+            return self._start_linux()
+        return "System direct works on Linux and Windows only."
+
+    def _start_linux(self):
+        import os
+        import re
+        import threading
+        try:
+            with open("/proc/bus/input/devices", encoding="utf-8", errors="replace") as f:
+                blocks = f.read().split("\n\n")
+        except OSError as e:
+            return f"Can't list the input devices ({e})."
+        events, names = [], []
+        for b in blocks:
+            h = re.search(r"^H: Handlers=(.*)$", b, re.M)
+            ev = re.search(r"^B: EV=([0-9a-fA-F]+)", b, re.M)
+            if not h or not ev or "kbd" not in h.group(1) or not (int(ev.group(1), 16) & 0x2):
+                continue
+            keys = re.search(r"^B: KEY=([0-9a-fA-F ]+)$", b, re.M)
+            if keys and len(keys.group(1).split()) < 3:       # power buttons, lid switch ...: not a keyboard
+                continue
+            m = re.search(r"\bevent(\d+)\b", h.group(1))
+            n = re.search(r'^N: Name="(.*)"$', b, re.M)
+            if m:
+                events.append(f"/dev/input/event{m.group(1)}")
+                names.append(n.group(1) if n else events[-1])
+        if not events:
+            return "No keyboard found in /dev/input."
+        denied = []
+        for p in events:
+            try:
+                self._files.append(os.open(p, os.O_RDONLY | os.O_NONBLOCK))
+            except PermissionError:
+                denied.append(p)
+            except OSError:
+                pass
+        if not self._files:
+            return ("No permission to read the keyboard (" + ", ".join(denied[:2]) + "). Run "
+                    "'sudo usermod -aG input $USER', log out and in again, then pick System direct again.")
+        self.ok, self.name = True, "Linux /dev/input: " + ", ".join(names[:2])
+        self._thread = threading.Thread(target=self._read_linux, daemon=True, name="keyboard-direct")
+        self._thread.start()
+        return None
+
+    def _read_linux(self):
+        import os
+        import select
+        import struct
+        fmt = "llHHi"                                   # struct input_event: time, type, code, value
+        size = struct.calcsize(fmt)
+        while not self._stop:
+            try:
+                r, _, _ = select.select(self._files, [], [], 0.2)
+            except (OSError, ValueError):
+                return
+            for fd in r:
+                try:
+                    data = os.read(fd, size * 64)
+                except BlockingIOError:
+                    continue
+                except OSError:
+                    continue
+                for i in range(0, len(data) - size + 1, size):
+                    _s, _us, typ, code, val = struct.unpack_from(fmt, data, i)
+                    if typ == 1:                         # EV_KEY: 1 down, 2 repeat, 0 up
+                        if val:
+                            self._codes.add(code)
+                        else:
+                            self._codes.discard(code)
+
+    def poll(self):
+        """The key names held right now."""
+        if not self.ok:
+            return set()
+        if self._files:
+            return {_LINUX_CODES[c] for c in list(self._codes) if c in _LINUX_CODES}
+        g = self._gaks
+        return {n for n, vk in _WIN_VK.items() if g(vk) & 0x8000}
+
+    def stop(self):
+        self._stop = True
+        import os
+        for fd in self._files:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+        self._files = []
+        self.ok = False
+
+
+READERS = ["Panda3D by position", "Panda3D by letter", "System direct"]
+
+
+def load_reader():
+    import json
+    try:
+        with open(_binds_file(), encoding="utf-8") as f:
+            v = json.load(f).get("reader")
+        return v if v in READERS else READERS[0]
+    except (OSError, ValueError):
+        return READERS[0]
+
+
+def save_reader(v):
+    import json
+    import os
+    p = _binds_file()
+    data = {}
+    try:
+        with open(p, encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        data = {"binds": dict(DEFAULT_BINDS)}
+    data["reader"] = v
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    with open(p, "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=2, ensure_ascii=False)

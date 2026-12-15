@@ -135,9 +135,13 @@ class SimApp:
         self.key_binds = keymap.load_binds()      # keyboard key for each gamepad control (Keys tab)
         self.use_gamepads = keymap.load_gamepads_on()
         self._had_focus = True
+        self.direct_keys = None                   # "System direct" keyboard reader (Keys tab)
+        self._direct_prev = set()
+        self.reader_choice = keymap.READERS[0]
         self.keys_tab = KeysTab(self)
         self.build_ui()
         self.load_opmodes()
+        self.set_reader(keymap.load_reader(), save=False)        # the keyboard reader chosen in the Keys tab
         changed = [n for c, n, _f, _v in keymap.CONTROLS if self.key_binds.get(c) != keymap.DEFAULT_BINDS.get(c)]
         if changed:
             self.status("Your own keys from the Keys tab are on (" + ", ".join(changed[:4])
@@ -898,8 +902,10 @@ class SimApp:
     def on_input(self, key):
         if self.typing():
             return
-        if self.keys_tab.capturing and self.keys_tab.on_key(key):
+        if self.keys_tab.capturing and (self.direct_keys is None or key == "escape") and self.keys_tab.on_key(key):
             return
+        if self.keys_tab.capturing and self.direct_keys is not None:
+            return                                   # System direct: the key comes from the OS reader
         if self.rp and self.rp.get("export"):
             if key == "escape":
                 self._export_end(ok=False)
@@ -952,7 +958,9 @@ class SimApp:
         elif key == "f2":
             self.keys_cycle.next()
         elif key == "f3":
-            self.key_reader.toggle()
+            i = keymap.READERS.index(self.reader_choice) if self.reader_choice in keymap.READERS else 0
+            self.set_reader(keymap.READERS[(i + 1) % len(keymap.READERS)])
+            self.keys_tab.build()
         elif key == "f4":
             self.key_test = not getattr(self, "key_test", False)
             self.status("Key test on: press keys, the bottom line shows what arrives (F4 again to stop)"
@@ -1106,8 +1114,52 @@ class SimApp:
         except Exception:
             return None
 
+    def set_reader(self, choice, save=True):
+        """Keyboard reader: Panda3D by position (raw keys), Panda3D by letter, or System direct (from the OS)."""
+        if self.direct_keys is not None:
+            self.direct_keys.stop()
+            self.direct_keys = None
+            from ursina import held_keys
+            for n in keymap.DIRECT_NAMES:
+                held_keys[n] = 0
+        msg = None
+        if choice == "System direct":
+            d = keymap.DirectKeys()
+            msg = d.start()
+            if msg:
+                choice = keymap.READERS[0]
+            else:
+                self.direct_keys = d
+        if choice != "System direct":
+            if save:
+                self.key_reader.auto = False
+            self.key_reader.set_mode("letter" if choice == "Panda3D by letter" else "position")
+        self.reader_choice = choice
+        if save:
+            keymap.save_reader(choice)
+        if msg:
+            self.status("System direct keyboard: " + msg, error=True, seconds=20)
+        elif save:
+            self.status(f"Keyboard reader: {choice}"
+                        + (f" ({self.direct_keys.name})" if self.direct_keys else ""), seconds=8)
+
+    def _direct_tick(self):
+        """System direct: the keys held right now, from the OS (only while this window is in front)."""
+        d = self.direct_keys
+        if d is None:
+            return
+        from ursina import held_keys
+        held = d.poll() if self._window_focused() is not False else set()
+        for n in keymap.DIRECT_NAMES:
+            held_keys[n] = 1 if n in held else 0
+        for n in held - self._direct_prev:              # a new press: the Keys tab may be waiting for one
+            if self.keys_tab.capturing:
+                self.keys_tab.on_key(n)
+        self._direct_prev = held
+
     def frame(self):
         self._focus_guard()
+        self._direct_tick()
         over_ui = self.over_ui()
         self.cam.enabled_input = not self.drag
         self.cam.update(over_ui)

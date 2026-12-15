@@ -417,6 +417,16 @@ Click **Report** in the top bar to save it. At the end of a match it is saved au
   letters. Orange means a key is used twice, or is also a simulator key (like P = pause). **Defaults** puts
   W/A/S/D back. The keys are saved in `tuning/keys.json` (this PC only). The tab also shows which controls the
   keyboard is pressing right now.
+* **Keyboard reader** (Keys tab, or **F3** to cycle): how the simulator reads the keyboard.
+  * **Panda3D by position** (default): from the 3D window's key events, by where the key is on the keyboard,
+    so it works with a Hebrew layout on.
+  * **Panda3D by letter**: the letter each key types (for computers that mix up keys; keep English on).
+  * **System direct**: asks the operating system which keys are held, every frame. Linux: from the keyboard
+    device in `/dev/input`, which skips Wayland / Hyprland entirely, so no key gets lost, mixed up or stuck.
+    Your user must be in the `input` group (`sudo usermod -aG input $USER`, then log out and in). Windows:
+    `GetAsyncKeyState`. Keys count only while the simulator window is in front. Nothing extra to install.
+
+  The choice is saved in `tuning/keys.json` (this PC only).
 * **Robot moves by itself / can't be controlled** (seen on Linux):
   * The Keys tab lists every gamepad the simulator found, with its live stick values. Some Linux computers
     report a device that isn't a gamepad (a motion sensor, some mouse or keyboard receivers) as one. If a stick

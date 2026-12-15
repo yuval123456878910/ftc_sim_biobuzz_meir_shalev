@@ -5,7 +5,7 @@ works even where the letters come through mixed up (see app/keys.py). Saved in t
 from ursina import color, window
 
 from . import keys as K
-from .widgets import BTN, BTN_GO, BTN_ON, BTN_STOP, Group, button, label, panel
+from .widgets import BTN, BTN_GO, BTN_ON, BTN_STOP, Cycle, Group, button, label, panel
 
 GREY = color.rgb(0.6, 0.62, 0.66)
 
@@ -66,13 +66,13 @@ class KeysTab:
         label(g, "\n".join(notes) or "Orange = a key used twice, or also a simulator key.", x, y, 0.47,
               color.rgb(1, 0.75, 0.4) if notes else GREY)
         y -= 0.05
-        kr = app.key_reader
-        button(g, f"Letters read by: {'position' if kr.mode == 'position' else 'the letter typed'} (F3)",
-               x, y, 0.32, 0.03, on_click=self.toggle_reading, text_size=0.55,
-               col=BTN_ON if kr.mode == "letter" else BTN)
+        Cycle(g, x, y, 0.32, K.READERS, app.reader_choice, self.set_reader, h=0.03, prefix="Keyboard reader: ")
         y -= 0.035
-        label(g, "position: works with a Hebrew layout.\n"
-                 "letter: for computers that mix up letters (English layout).", x, y, 0.45, GREY)
+        info = {"Panda3D by position": "keys by their place on the keyboard (works with Hebrew on)",
+                "Panda3D by letter": "the letter each key types (for PCs that mix up keys;\nkeep English on)",
+                "System direct": "straight from " + (app.direct_keys.name if app.direct_keys else "the system")
+                                 + "\n(no lost or stuck keys; Linux: user in the 'input' group)"}
+        label(g, info.get(app.reader_choice, ""), x, y, 0.45, GREY)
         y -= 0.045
         button(g, "Key test (F4)", x, y, 0.15, 0.028, on_click=self.key_test, text_size=0.55,
                col=BTN_ON if getattr(app, "key_test", False) else BTN)
@@ -114,6 +114,9 @@ class KeysTab:
     # ------------------------------------------------------------------ actions
     def capture(self, ctl):
         self.capturing = ctl
+        d = self.app.direct_keys
+        if d is not None:                       # System direct: only a key pressed from now on counts
+            self.app._direct_prev = set(d.poll())
         self.app.status("Press the key for " + dict((c, n) for c, n, _f, _v in K.CONTROLS)[ctl] + " (Esc cancels)")
         self.build()
 
@@ -146,8 +149,8 @@ class KeysTab:
         self.app.status("Keys back to the defaults (W/A/S/D, arrows, K/L/J/I ...)")
         self.build()
 
-    def toggle_reading(self):
-        self.app.key_reader.toggle()
+    def set_reader(self, v):
+        self.app.set_reader(v)
         self.build()
 
     def toggle_gamepads(self):
