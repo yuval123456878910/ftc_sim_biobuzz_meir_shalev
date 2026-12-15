@@ -1220,13 +1220,17 @@ class SimApp:
             steps = 0
             max_steps = int(0.25 / DT * self.speed) + 2
             cam_period = self.robot_cam.frame_period()      # the camera picture is in use: one picture per
-            if cam_period:                                  # camera frame at most, so none is skipped
-                max_steps = min(max_steps, max(1, int(round(cam_period / DT))))
+            slow_pc = time.dt > 1.0 / TARGET_FPS * 1.25     # camera frame at most, so none is skipped ...
+            if cam_period and not slow_pc:                  # ... unless the PC can't draw 30 fps: then the camera
+                max_steps = min(max_steps, max(1, int(round(cam_period / DT))))   # skips pictures, not real time
             t_wall = time_mod.perf_counter()
             # keep the screen at 30+ fps: the physics only gets the time left after drawing the last frame.
-            # A PC that can't keep up runs the simulation in slow motion (shown as SLOW) instead of dropping fps.
+            # But a PC that can't draw 30 fps anyway would then get almost no physics (slow motion): there the
+            # physics may take as long as the drawing, so the robot keeps its real speed (a few fps less).
             other = max(0.0, time.dt - self._last_sim_wall)
             budget = max(0.004, 1.0 / TARGET_FPS - other)
+            if other > 1.0 / TARGET_FPS:
+                budget = max(budget, min(other, 0.08))
             out_of_time = False
             while self.acc >= DT and steps < max_steps:
                 if steps and time_mod.perf_counter() - t_wall > budget:
@@ -1272,6 +1276,7 @@ class SimApp:
         self.draw_overlays_live()
         self._extra = None
         self._count_fps()
+        self._drive_hint()
         self.hud_timer -= time.dt
         if self.hud_timer <= 0:
             self.hud_timer = 0.1
@@ -1771,13 +1776,26 @@ class SimApp:
                         error=True, seconds=30)
         return soft
 
+    def _drive_hint(self):
+        """Keyboard driving keys held but no OpMode runs: the robot can't move. Say why (once a while)."""
+        r = self.runner
+        running = r is not None and r.state == "running"
+        g = self.gamepad1 if self.keys_target in ("GP1", "Both") else self.gamepad2
+        moving = any(abs(getattr(g, f, 0.0) or 0.0) > 0.5 for f in ("left_stick_x", "left_stick_y", "right_stick_x"))
+        now = time_mod.perf_counter()
+        if moving and not running and self.mode in ("sandbox", "test") and now - getattr(self, "_hint_t", 0) > 8:
+            self._hint_t = now
+            what = "INIT then START" if r is None or r.state != "init" else "START"
+            self.status(f"The keys work, but no OpMode is running: pick a TeleOp in the left panel and press {what}. "
+                        "The keyboard is a gamepad for your code; it only drives the robot through it.", seconds=8)
+
     def _count_fps(self):
         self._fps_n += 1
         now = time_mod.perf_counter()
         if now - self._fps_t >= 0.5:
             fps = self._fps_n / (now - self._fps_t)
             self._fps_n, self._fps_t = 0, now
-            txt = f"{fps:.0f} fps"
+            txt = f"{fps:.0f} fps" + (f", simulation {self.sim_rate:.1f}x speed" if self.sim_rate < 0.9 else "")
             if self.software_gl:
                 txt += " (no graphics driver)"
             self.fps_label.text = txt
