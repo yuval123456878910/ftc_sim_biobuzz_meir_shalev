@@ -133,9 +133,16 @@ class SimApp:
         import builtins
         self.key_reader = KeyReader(builtins.base, on_note=lambda t: self.status(t, seconds=12))
         self.key_binds = keymap.load_binds()      # keyboard key for each gamepad control (Keys tab)
+        self.use_gamepads = keymap.load_gamepads_on()
+        self._had_focus = True
         self.keys_tab = KeysTab(self)
         self.build_ui()
         self.load_opmodes()
+        changed = [n for c, n, _f, _v in keymap.CONTROLS if self.key_binds.get(c) != keymap.DEFAULT_BINDS.get(c)]
+        if changed:
+            self.status("Your own keys from the Keys tab are on (" + ", ".join(changed[:4])
+                        + (" ..." if len(changed) > 4 else "") + "). Keys tab > Defaults puts W/A/S/D and the "
+                        "arrows back.", seconds=15)
         if self.robot_views[0].model_error:
             self.status(self.robot_views[0].model_error, error=True)
 
@@ -1037,7 +1044,8 @@ class SimApp:
         target = self.keys_target
         for gp, prefix, use_keys in ((self.gamepad1, "gamepad", target in ("GP1", "Both")),
                                      (self.gamepad2, "gamepad_1", target in ("GP2", "Both"))):
-            p = (lambda name, prefix=prefix: hk[f"{prefix} {name}"])
+            p = ((lambda name, prefix=prefix: hk[f"{prefix} {name}"]) if self.use_gamepads
+                 else (lambda name: 0))
             axes = {
                 "left_stick_x": p("left stick x"), "left_stick_y": -p("left stick y"),
                 "right_stick_x": p("right stick x"), "right_stick_y": -p("right stick y"),
@@ -1075,7 +1083,31 @@ class SimApp:
                     f"(the 1st is gamepad 1, the 2nd is gamepad 2). F2 switches.")
 
     # ================================================================== frame
+    def _focus_guard(self):
+        """Window lost the keyboard (clicked away, Alt-Tab): let go of every key. On Wayland desktops the key
+        release can get lost on the way, and the robot would keep driving on a key that is no longer held."""
+        fg = self._window_focused()
+        if fg is None:
+            return
+        if fg != self._had_focus:
+            self._had_focus = fg
+            if not fg:
+                from ursina import held_keys
+                for k in list(held_keys.keys()):
+                    if not k.startswith("gamepad") and held_keys[k]:
+                        held_keys[k] = 0
+                self.key_reader._held.clear()
+
+    @staticmethod
+    def _window_focused():
+        import builtins
+        try:
+            return builtins.base.win.getProperties().getForeground()
+        except Exception:
+            return None
+
     def frame(self):
+        self._focus_guard()
         over_ui = self.over_ui()
         self.cam.enabled_input = not self.drag
         self.cam.update(over_ui)

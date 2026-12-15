@@ -417,6 +417,12 @@ Click **Report** in the top bar to save it. At the end of a match it is saved au
   letters. Orange means a key is used twice, or is also a simulator key (like P = pause). **Defaults** puts
   W/A/S/D back. The keys are saved in `tuning/keys.json` (this PC only). The tab also shows which controls the
   keyboard is pressing right now.
+* **Robot moves by itself / can't be controlled** (seen on Linux):
+  * The Keys tab lists every gamepad the simulator found, with its live stick values. Some Linux computers
+    report a device that isn't a gamepad (a motion sensor, some mouse or keyboard receivers) as one. If a stick
+    says MOVING while nobody touches it, press **Gamepads: off** (saved on that PC).
+  * When the simulator window loses focus (clicked away, Alt-Tab), every key is let go, so a key release lost
+    on the way (Wayland) can't keep the robot driving.
 * **Keys mixed up on another computer** (W does nothing, A turns, buttons swapped): the simulator reads letter
   keys by their *position*, so they work with a Hebrew layout too. Some computers (some Linux setups, remote
   desktops, virtual machines, Macs) report positions wrongly. The simulator notices this after a couple of key

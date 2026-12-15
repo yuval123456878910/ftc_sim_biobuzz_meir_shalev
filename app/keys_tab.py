@@ -80,6 +80,12 @@ class KeysTab:
             button(g, "Cancel (Esc)", x + 0.17, y, 0.15, 0.028, on_click=self.cancel, text_size=0.55, col=BTN_STOP)
         y -= 0.035
         self.held_text = label(g, "", x, y, 0.5, color.rgb(0.6, 0.9, 1))
+        y -= 0.045
+        on = app.use_gamepads
+        button(g, f"Gamepads: {'on' if on else 'off (keyboard only)'}", x, y, 0.32, 0.028,
+               on_click=self.toggle_gamepads, text_size=0.55, col=BTN if on else BTN_STOP)
+        y -= 0.033
+        self.pad_text = label(g, "", x, y, 0.45, GREY)
         self.tick()
 
     def tick(self):
@@ -90,6 +96,18 @@ class KeysTab:
         on = [name for ctl, name, _f, _v in K.CONTROLS if held_keys[self.app.key_binds.get(ctl, "")]]
         try:
             self.held_text.text = ("Pressed now: " + ", ".join(on)) if on else "Pressed now: nothing"
+            pads = K.gamepad_info()
+            if not pads:
+                self.pad_text.text = "No gamepad found."
+            else:
+                lines = []
+                for i, (name, v) in enumerate(pads[:2]):
+                    moving = any(abs(a) > 0.1 for a in v.values())
+                    lines.append(f"gamepad {i + 1}: {name[:28]}  L {v['left stick x']:+.1f} {v['left stick y']:+.1f}"
+                                 f"  R {v['right stick x']:+.1f} {v['right stick y']:+.1f}"
+                                 + ("  MOVING" if moving and self.app.use_gamepads else ""))
+                lines.append("A stick that moves by itself (not a real gamepad)?\nSwitch gamepads off.")
+                self.pad_text.text = "\n".join(lines)
         except Exception:
             pass
 
@@ -116,7 +134,7 @@ class KeysTab:
         ctl = self.capturing
         self.capturing = None
         self.app.key_binds[ctl] = key
-        K.save_binds(self.app.key_binds)
+        K.save_binds(self.app.key_binds, gamepads=self.app.use_gamepads)
         name = dict((c, n) for c, n, _f, _v in K.CONTROLS)[ctl]
         self.app.status(f"{name} = {K.key_label(key)} (saved)")
         self.build()
@@ -124,12 +142,18 @@ class KeysTab:
 
     def defaults(self):
         self.app.key_binds = dict(K.DEFAULT_BINDS)
-        K.save_binds(self.app.key_binds)
+        K.save_binds(self.app.key_binds, gamepads=self.app.use_gamepads)
         self.app.status("Keys back to the defaults (W/A/S/D, arrows, K/L/J/I ...)")
         self.build()
 
     def toggle_reading(self):
         self.app.key_reader.toggle()
+        self.build()
+
+    def toggle_gamepads(self):
+        self.app.use_gamepads = not self.app.use_gamepads
+        K.save_binds(self.app.key_binds, gamepads=self.app.use_gamepads)
+        self.app.status("Gamepads " + ("on" if self.app.use_gamepads else "off: only the keyboard drives the robot"))
         self.build()
 
     def key_test(self):

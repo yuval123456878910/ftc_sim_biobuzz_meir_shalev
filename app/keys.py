@@ -192,14 +192,38 @@ def load_binds():
     return out
 
 
-def save_binds(binds):
+def load_gamepads_on():
+    """False when the Keys tab switched gamepads off (a device that isn't a real gamepad moves the robot)."""
+    import json
+    try:
+        with open(_binds_file(), encoding="utf-8") as f:
+            return bool(json.load(f).get("gamepads", True))
+    except (OSError, ValueError):
+        return True
+
+
+def save_binds(binds, gamepads=None):
     import json
     import os
     p = _binds_file()
+    if gamepads is None:
+        gamepads = load_gamepads_on()
     os.makedirs(os.path.dirname(p), exist_ok=True)
     with open(p, "w", encoding="utf-8") as f:
         json.dump({"note": "Keyboard keys for the gamepad controls (Keys tab). Key names are what this computer "
-                           "sends for the key.", "binds": binds}, f, indent=2, ensure_ascii=False)
+                           "sends for the key.", "binds": binds, "gamepads": bool(gamepads)}, f, indent=2,
+                  ensure_ascii=False)
+
+
+def gamepad_info():
+    """[(name, {left x, left y, right x, right y})] of the gamepads Panda3D found."""
+    from ursina import held_keys, input_handler
+    out = []
+    for i, dev in enumerate(getattr(input_handler, "gamepads", []) or []):
+        prefix = "gamepad" if i == 0 else f"gamepad_{i}"
+        vals = {k: held_keys[f"{prefix} {k}"] for k in ("left stick x", "left stick y", "right stick x", "right stick y")}
+        out.append((getattr(dev, "name", str(dev)) or "gamepad", vals))
+    return out
 
 
 def key_label(name):
