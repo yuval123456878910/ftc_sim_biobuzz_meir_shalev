@@ -212,8 +212,8 @@ def save_binds(binds, gamepads=None):
     os.makedirs(os.path.dirname(p), exist_ok=True)
     with open(p, "w", encoding="utf-8") as f:
         json.dump({"note": "Keyboard keys for the gamepad controls (Keys tab). Key names are what this computer "
-                           "sends for the key.", "binds": binds, "gamepads": bool(gamepads), "reader": reader},
-                  f, indent=2, ensure_ascii=False)
+                           "sends for the key.", "binds": binds, "gamepads": bool(gamepads), "reader": reader,
+                   "controllers": _load_slots()}, f, indent=2, ensure_ascii=False)
 
 
 def gamepad_info():
@@ -400,13 +400,42 @@ def save_reader(v):
 
 
 # --------------------------------------------------------------------------- USB controllers
+def _load_slots():
+    import json
+    try:
+        with open(_binds_file(), encoding="utf-8") as f:
+            d = json.load(f).get("controllers", {})
+        return {k: int(v) for k, v in d.items() if int(v) in (0, 1, 2)}
+    except (OSError, ValueError, TypeError, AttributeError):
+        return {}
+
+
+def _save_slots(slots):
+    import json
+    import os
+    p = _binds_file()
+    data = {}
+    try:
+        with open(p, encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        data = {"binds": dict(DEFAULT_BINDS)}
+    known = data.get("controllers", {}) if isinstance(data.get("controllers"), dict) else {}
+    known.update(slots)
+    data["controllers"] = known
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    with open(p, "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=2, ensure_ascii=False)
+
+
 class Controllers:
     """The USB controllers (gamepads) and which FTC gamepad each one is.
 
     Ursina reads the controller list once at start-up; here it is read again whenever a controller is plugged in
     or out. Controller i sends its values as held_keys["gamepad ..."] (i = 0) or held_keys["gamepad_<i> ..."].
     Each one is FTC gamepad 1, gamepad 2 or not used: chosen in the Keys tab, or like on the Driver Station by
-    holding Start + A (gamepad 1) or Start + B (gamepad 2) on it."""
+    holding Start + A (gamepad 1) or Start + B (gamepad 2) on it. A new controller becomes gamepad 1, then 2.
+    The choice is remembered per controller name (tuning/keys.json)."""
 
     def __init__(self, on_note=None):
         import builtins
@@ -430,16 +459,17 @@ class Controllers:
         except Exception:
             return
         devs = list(self.base.devices.getDevices(InputDevice.DeviceClass.gamepad))
-        old = dict(zip(self.names, self.slots))
+        old = dict(_load_slots())
+        old.update(dict(zip(self.names, self.slots)))
         for k in [k for k in list(held_keys.keys()) if k.startswith("gamepad")]:
             held_keys[k] = 0
         input_handler.gamepads = devs
         ug.connect_all()
         self.names = [getattr(d, "name", "") or f"controller {i + 1}" for i, d in enumerate(devs)]
         slots, used = [], set()
-        for n in self.names:                 # keep a controller's choice; new ones fill gamepad 1, then 2
+        for n in self.names:                 # a remembered choice; a new controller fills gamepad 1, then 2
             s = old.get(n)
-            if s is None:
+            if s is None or (s and s in used):
                 s = next((g for g in (1, 2) if g not in used), 0)
             slots.append(s)
             if s:
@@ -462,6 +492,7 @@ class Controllers:
             if j != i and s == g and g:
                 self.slots[j] = old
         self.slots[i] = g
+        _save_slots(dict(zip(self.names, self.slots)))
 
     def index_for(self, g):
         """Controller index that is FTC gamepad g, or None."""
