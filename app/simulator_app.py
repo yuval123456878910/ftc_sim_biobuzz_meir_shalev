@@ -1748,6 +1748,8 @@ class SimApp:
         folder = os.path.join(os.path.dirname(self.opmode_dir), "reports")
         try:
             md, js = rec.write(folder, self.world)
+            with open(md, "a", encoding="utf-8") as f:        # this PC, the controls and the drive (other PCs)
+                f.write(self._diagnostics_md())
         except OSError as ex:
             self.status(f"Could not write the report: {ex}", error=True)
             return None
@@ -1837,7 +1839,87 @@ class SimApp:
             self.fps_label.text = txt
             self.fps_label.color = (color.rgb(1, 0.5, 0.45) if fps < 30 else color.rgb(0.7, 0.72, 0.76))
 
+    def _diag_sample(self):
+        """10x a second: what the controls said and what the robot did (for the report's diagnostics)."""
+        from collections import deque
+        from ursina import held_keys
+        if not hasattr(self, "_diag"):
+            self._diag = deque(maxlen=80)
+        r = self.robot
+        g = self.gamepad1
+        keys = [n for c, n, _f, _v in keymap.CONTROLS if held_keys[self.key_binds.get(c, "")]]
+        pad = {k: round(v, 2) for k, v in (getattr(self, "_pad_axes", {}) or {}).items() if abs(v) > 0.02}
+        gp = {f: round(getattr(g, f, 0.0) or 0.0, 2) for f in ("left_stick_x", "left_stick_y", "right_stick_x",
+                                                                "right_stick_y")}
+        wheels = {}
+        for key in ("front_left", "front_right", "back_left", "back_right"):
+            n = r.drive_names.get(key)
+            m = r.motors.get(n) if n else None
+            if m:
+                wheels[n] = (round(m.power, 2), round(m.output(), 2))
+        self._diag.append({"t": round(self.world.time, 1), "keys": keys, "pad": pad,
+                           "gp": {k: v for k, v in gp.items() if v}, "wheels": wheels,
+                           "turn": round(math.degrees(r.w)), "speed": round(math.hypot(r.vx, r.vy))})
+
+    def _diagnostics_md(self):
+        """The report's last section: this computer, the controls and the robot's drive, to find out why a robot
+        behaves differently on another PC."""
+        import platform
+        import subprocess
+        L = ["", "## Computer and controls (diagnostics)", ""]
+        try:
+            rev = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=self.root_dir, capture_output=True,
+                                 text=True, timeout=5, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout.strip()
+        except Exception:
+            rev = ""
+        import builtins
+        try:
+            gsg = builtins.base.win.getGsg()
+            gl = f"{gsg.getDriverVendor()} {gsg.getDriverRenderer()}"
+        except Exception:
+            gl = "?"
+        L += [f"- Simulator version: {rev or 'unknown (not a git checkout)'}",
+              f"- System: {platform.platform()}, Python {platform.python_version()}",
+              f"- Graphics: {gl}{' (SOFTWARE rendering)' if self.software_gl else ''}",
+              f"- Speed: {self.fps_label.text or '?'}; simulation {self.sim_rate:.2f}x real time",
+              f"- Keyboard: reader **{self.reader_choice}** (letters by {self.key_reader.mode})"
+              + (f", direct: {self.direct_keys.name}" if self.direct_keys else "")
+              + f"; window focus {'used' if self.focus_trust else 'NOT trusted (wrong reports)'}"
+              + f"; keyboard = gamepad {self.keys_target}"]
+        changed = {c: v for c, v in self.key_binds.items() if keymap.DEFAULT_BINDS.get(c) != v}
+        L.append("- Key bindings: " + ("defaults" if not changed else
+                                       ", ".join(f"{c}={v}" for c, v in changed.items())))
+        pads = keymap.gamepad_info()
+        L.append(f"- Gamepads: {'on' if self.use_gamepads else 'OFF'}; found " + (
+            "; ".join(f"{n} (L {v['left stick x']:+.2f} {v['left stick y']:+.2f}, R {v['right stick x']:+.2f} "
+                      f"{v['right stick y']:+.2f})" for n, v in pads) if pads else "none"))
+        r = self.robot
+        L.append(f"- Robot: {os.path.basename(self.config_path)}, drive {r.drive_type}, mirrored side "
+                 f"{r.mirrored_side}, weight {r.mass / 0.4536:.0f} lb, battery {getattr(r, 'v_batt', 0):.2f} V")
+        for key in ("front_left", "front_right", "back_left", "back_right"):
+            n = r.drive_names.get(key)
+            m = r.motors.get(n) if n else None
+            if m:
+                L.append(f"  - {key}: `{n}` max power {m.power_limit * 100:.0f} %, mounted "
+                         f"{'normal' if m.mount == 1 else 'reversed'}, code direction "
+                         f"{'REVERSE' if m.direction < 0 else 'FORWARD'}, mode {m.mode}")
+        L.append(f"- OpMode: {self.runner.name if self.runner else 'none'} "
+                 f"({self.runner.state if self.runner else '-'})")
+        rows = list(getattr(self, "_diag", []))[-60:]
+        if rows:
+            L += ["", "Last seconds (10 per second): keyboard controls held, the gamepad's own sticks, what gamepad 1 "
+                  "gave the code, the wheel powers the code set (power / after Max power and mounting), and the "
+                  "robot's turn rate and speed.", "",
+                  "| t (s) | keys held | gamepad sticks | gamepad 1 to the code | wheels: set / applied | turn deg/s | in/s |",
+                  "|---|---|---|---|---|---|---|"]
+            for s in rows:
+                L.append(f"| {s['t']} | {', '.join(s['keys']) or '-'} | {s['pad'] or '-'} | {s['gp'] or '-'} | "
+                         + ", ".join(f"{n} {a:+.2f}/{b:+.2f}" for n, (a, b) in s["wheels"].items())
+                         + f" | {s['turn']} | {s['speed']} |")
+        return "\n".join(L) + "\n"
+
     def update_hud(self):
+        self._diag_sample()
         if getattr(self, "key_test", False):
             self.status(self.key_reader.test_text(), seconds=0.5)
         self.keys_tab.tick()
