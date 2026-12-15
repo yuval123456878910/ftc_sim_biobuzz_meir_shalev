@@ -97,8 +97,8 @@ class TestBench:
         g = self.group
         a = window.aspect_ratio
         XR = a / 2 - 0.36
-        panel(g, XR, 0.455, 0.35, 0.82)
-        x, y = XR + 0.015, 0.445
+        panel(g, XR, 0.415, 0.35, 0.78)
+        x, y = XR + 0.015, 0.405
         label(g, "TEST BENCH", x, y, 1.0, color.rgb(1, 0.85, 0.3))
         y -= 0.04
         for i, (key, txt) in enumerate(TABS):

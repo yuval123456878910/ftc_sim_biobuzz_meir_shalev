@@ -175,3 +175,147 @@ def to_field(x, y, frame):
     if frame == "A1 corner":          # x from the A (red) wall, y from the 1 (audience) wall
         return x - G.FIELD_HALF, y - G.FIELD_HALF
     return x, y
+
+
+# ---------------------------------------------------------------------------------------- physics overlays
+WHEEL, SLIP, VEL, IMU_C, POWER, SHOT, GRID = 5, 6, 7, 8, 9, 10, 11
+
+# which overlay switch each color belongs to (lines and labels carry only their color)
+CATEGORY = {BEAM: "distance", BEAM_FAR: "distance", CAM: "camera", TAG: "tags", TOUCH: "touch",
+            WHEEL: "wheels", SLIP: "wheels", VEL: "velocity", IMU_C: "imu", POWER: "power", SHOT: "shot",
+            GRID: "grid"}
+
+
+def _arrow(line, a, b, col, head=2.0):
+    line(a, b, col)
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    n = math.hypot(dx, dy)
+    if n < 1e-6:
+        return
+    ux, uy = dx / n, dy / n
+    for s in (+1, -1):
+        hx, hy = -ux * head - s * uy * head * 0.6, -uy * head + s * ux * head * 0.6
+        line(b, (b[0] + hx, b[1] + hy, b[2]), col)
+
+
+def physics_data(world, robot):
+    """Lines / labels for the drive physics: wheel forces (red = slipping), the robot's speed, the IMU's heading
+    against the real one, battery and motor currents, and where a ball would fly right now."""
+    lines, labels = [], []
+
+    def line(a, b, col):
+        lines.append([_r(a[0]), _r(a[1]), _r(a[2]), _r(b[0]), _r(b[1]), _r(b[2]), col])
+
+    c, s = math.cos(robot.th), math.sin(robot.th)
+
+    def world_pt(fx, lx, z):
+        return robot.x + fx * c - lx * s, robot.y + fx * s + lx * c, z
+
+    z = 2.5
+    # wheels: force along each wheel's push direction (mecanum pushes at 45 deg), red while it slips
+    forces = getattr(robot, "wheel_force_n", {}) or {}
+    slip = getattr(robot, "wheel_slip", {}) or {}
+    rows = robot.wheel_rows() if hasattr(robot, "wheel_rows") else {}
+    spots = {"front_left": (robot.wheelbase / 2, robot.track / 2), "front_right": (robot.wheelbase / 2, -robot.track / 2),
+             "back_left": (-robot.wheelbase / 2, robot.track / 2), "back_right": (-robot.wheelbase / 2, -robot.track / 2)}
+    for key, f in forces.items():
+        if key not in spots or key not in rows:
+            continue
+        r0, r1 = rows[key][0], rows[key][1]
+        n = math.hypot(r0, r1) or 1.0
+        L = max(-14.0, min(14.0, f * 0.25))                     # 0.25 in per newton, capped
+        fx, lx = spots[key]
+        a = world_pt(fx, lx, z)
+        b = world_pt(fx + r0 / n * L, lx + r1 / n * L, z)
+        col = SLIP if slip.get(key) else WHEEL
+        if abs(L) > 0.3:
+            _arrow(line, a, b, col, 1.5)
+            if slip.get(key):
+                labels.append([_r(b[0]), _r(b[1]), _r(z + 3), "slips", SLIP])
+    # speed arrow (where the robot is in 0.5 s)
+    sp = math.hypot(robot.vx, robot.vy)
+    if sp > 1.0:
+        a = (robot.x, robot.y, z + 1)
+        b = (robot.x + robot.vx * 0.5, robot.y + robot.vy * 0.5, z + 1)
+        _arrow(line, a, b, VEL, 2.5)
+        labels.append([_r(b[0]), _r(b[1]), _r(z + 4), f"{sp:.0f} in/s" + (f", {math.degrees(robot.w):+.0f} deg/s"
+                                                                          if abs(robot.w) > 0.05 else ""), VEL])
+    # IMU heading against the real heading
+    if hasattr(robot, "imu_th0"):
+        ih = robot.imu_th0 + robot.imu_yaw
+        h = max(robot.hl, 8.0) + 6.0
+        zz = float(getattr(robot, "height", 14)) + 2.0
+        line((robot.x, robot.y, zz), (robot.x + math.cos(robot.th) * h, robot.y + math.sin(robot.th) * h, zz), IMU_C)
+        tip = (robot.x + math.cos(ih) * h, robot.y + math.sin(ih) * h, zz)
+        _arrow(line, (robot.x, robot.y, zz), tip, IMU_C, 2.0)
+        err = math.degrees((ih - robot.th + math.pi) % (2 * math.pi) - math.pi)
+        labels.append([_r(tip[0]), _r(tip[1]), _r(zz + 3), f"IMU off by {err:+.1f} deg", IMU_C])
+    # battery and motor currents
+    amps = [(n, m.current) for n, m in robot.motors.items() if abs(getattr(m, "current", 0.0)) >= 0.3]
+    txt = f"battery {getattr(robot, 'v_batt', 12.8):.2f} V"
+    if amps:
+        txt += "\n" + "\n".join(f"{n} {a:.1f} A" for n, a in sorted(amps, key=lambda q: -q[1])[:6])
+    labels.append([_r(robot.x), _r(robot.y), _r(float(getattr(robot, "height", 14)) + 14), txt, POWER])
+    # where a ball leaves the launcher right now and where it goes
+    for comp in robot.components:
+        if comp["type"] != "launcher":
+            continue
+        ratio = robot.flywheel_ratio(comp)
+        if ratio < 0.1:
+            continue
+        from . import shot_tuner
+        p, yaw, pitch = shot_tuner.launch_from(robot, comp)
+        speed = float(comp.get("max_speed", 300)) * ratio
+        pts, _ = _flight(world, robot, p, yaw, pitch, speed)
+        res = shot_tuner.fly(world, robot, G.POLLEN, p, yaw, pitch, speed, robot.vx, robot.vy)["how"]
+        for k in range(len(pts) - 1):
+            line(pts[k], pts[k + 1], SHOT)
+        e = pts[-1]
+        labels.append([_r(e[0]), _r(e[1]), _r(e[2] + 4), f"shot at {ratio * 100:.0f} % speed: {res}", SHOT])
+    return lines, labels
+
+
+def _flight(world, robot, p, yaw, pitch, speed, t_max=2.5):
+    """Points of a ball's flight (gravity + air drag, like the simulator) and how it ends."""
+    from .world import GRAVITY
+    dt = 1.0 / 60.0
+    k = G.drag_k(G.POLLEN)
+    x, y, zz = p
+    v = [math.cos(pitch) * math.cos(yaw) * speed + robot.vx, math.cos(pitch) * math.sin(yaw) * speed + robot.vy,
+         math.sin(pitch) * speed]
+    pts, t = [(x, y, zz)], 0.0
+    h = world.hives.get(robot.alliance)
+    while t < t_max:
+        v[2] -= GRAVITY * dt
+        x, y, zz = x + v[0] * dt, y + v[1] * dt, zz + v[2] * dt
+        s = math.sqrt(v[0] ** 2 + v[1] ** 2 + v[2] ** 2)
+        f = max(0.0, 1.0 - k * s * dt)
+        v = [v[0] * f, v[1] * f, v[2] * f]
+        t += dt
+        pts.append((x, y, zz))
+        if zz < G.POLLEN_R:
+            return pts, "lands"
+        if abs(x) > G.FIELD_HALF or abs(y) > G.FIELD_HALF:
+            return pts, "hits the wall"
+        if h is not None and zz > 25:
+            for hh in world.hives.values():
+                lx, ly, lz = hh.to_local(x, y, zz)
+                for sd in (+1, -1):
+                    a0, a1, b0, b1, c0, c1 = hh.cell_box(sd)
+                    if a0 < lx < a1 and b0 < ly < b1 and c0 < lz < c1:
+                        return pts, ("into the up cell" if hh is h and sd == hh.up_side else "hits a HIVE")
+    return pts, "still flying"
+
+
+def grid_data():
+    """Tile lines and names (A1 .. F6: columns A-F from the red wall, rows 1-6 from the audience wall)."""
+    lines, labels = [], []
+    hf = G.FIELD_HALF
+    for i in range(7):
+        v = -hf + i * 24.0
+        lines.append([v, -hf, 0.25, v, hf, 0.25, GRID])
+        lines.append([-hf, v, 0.25, hf, v, 0.25, GRID])
+    for ci, col in enumerate("ABCDEF"):
+        for ri in range(6):
+            labels.append([-hf + 12 + ci * 24, -hf + 12 + ri * 24, 1.0, f"{col}{ri + 1}", GRID])
+    return lines, labels

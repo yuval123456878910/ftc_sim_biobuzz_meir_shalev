@@ -199,6 +199,8 @@ def load_java_opmodes(folder):
     except Exception as e:
         return [], [], [str(e)]
     out_dir = os.path.join(folder, ".java_build")
+    from . import java_consts                     # constants changed in the Constants tab: compile copies
+    files, tuned = java_consts.tuned_sources(folder, files)
     files, skipped = _compile_skipping(javac, files, out_dir, runtime, folder)
     if files is None:
         return [], [], ["Java compile errors:\n" + _trim_javac(skipped.replace(folder + os.sep, ""))]

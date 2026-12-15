@@ -24,7 +24,8 @@ from sim.physics import to_local
 from sim.robot import Robot, load_config
 from sim.world import FREE, STAGED, World
 
-from .overlay import Overlay
+from .overlay import COLS, Overlay
+from .const_tab import ConstTab
 from .robot_camera import RobotCamera
 from .test_bench import TestBench
 from .camera_ctl import OrbitCamera, ground_point
@@ -61,6 +62,18 @@ class Controller(Entity):
         self.app.on_input(key)
 
 
+OV_ITEMS = [("distance", "Distance sensor beams"), ("camera", "Camera view (what it covers)"),
+            ("tags", "AprilTags the code sees"), ("touch", "Touch sensors pressed"),
+            ("wheels", "Wheel push + slip (red = slipping)"), ("velocity", "Robot speed arrow"),
+            ("imu", "IMU heading vs the real heading"), ("power", "Battery voltage + motor current"),
+            ("shot", "Where a ball would fly now"), ("grid", "Field tiles A1 .. F6"),
+            ("trail", "Path trail")]
+OV_SWATCH = {"distance": overlay_data.BEAM, "camera": overlay_data.CAM, "tags": overlay_data.TAG,
+             "touch": overlay_data.TOUCH, "wheels": overlay_data.WHEEL, "velocity": overlay_data.VEL,
+             "imu": overlay_data.IMU_C, "power": overlay_data.POWER, "shot": overlay_data.SHOT,
+             "grid": overlay_data.GRID}
+
+
 class SimApp:
     def __init__(self, root_dir, config_path):
         self.root_dir = root_dir
@@ -77,7 +90,9 @@ class SimApp:
         self.replay = ReplayRecorder()         # pictures of the run, for the Replay player
         self.rp = None                         # replay player state while replaying
         self.tuner = None                      # shot tuner state while its panel is open
-        self.ov = {"sensors": False, "trail": False, "ghost": "off", "frame": "A1 corner"}
+        self.ov = {k: False for k, _ in OV_ITEMS}
+        self.ov.update({"ghost": "off", "frame": "A1 corner"})
+        self.side_tab = "main"                 # right column tab: main (score / test bench / shot tuner), overlays, constants
         self._extra = None                     # this frame's overlay data (computed at most once)
         cfg = load_config(config_path)
         self.robot = Robot(cfg, cfg.get("alliance", "red"))
@@ -110,6 +125,7 @@ class SimApp:
         self.editor = Editor(self)
         self.bench = TestBench(self)
         self.controller = Controller(self)
+        self.const_tab = ConstTab(self)
         self.build_ui()
         self.load_opmodes()
         if self.robot_views[0].model_error:
@@ -228,8 +244,8 @@ class SimApp:
         self.right = Group()
         g = self.right
         XR = a / 2 - 0.36
-        panel(g, XR, 0.455, 0.35, 0.82)
-        x, y = XR + 0.015, 0.445
+        panel(g, XR, 0.415, 0.35, 0.78)
+        x, y = XR + 0.015, 0.405
         self.timer_text = label(g, "SANDBOX", x, y, 1.6, color.white)
         y -= 0.06
         self.score_red = label(g, "", x, y, 1.4, color.rgb(1, 0.35, 0.35))
@@ -237,10 +253,19 @@ class SimApp:
         y -= 0.055
         self.breakdown_red = label(g, "", x, y, 0.6, color.rgb(1, 0.75, 0.75))
         self.breakdown_blue = label(g, "", x + 0.17, y, 0.6, color.rgb(0.75, 0.82, 1))
-        y -= 0.33
+        y -= 0.31
         label(g, "EVENTS", x, y, 0.85, color.rgb(1, 0.85, 0.3))
         y -= 0.03
         self.events_text = label(g, "", x, y, 0.6, color.rgb(0.85, 0.85, 0.85))
+
+        # ---------------- right column tabs
+        self.tabbar = Group()
+        self.tab_btns = {}
+        tx = XR
+        for key, txt, w in (("main", "Score", 0.11), ("overlays", "Overlays", 0.115), ("constants", "Constants", 0.115)):
+            self.tab_btns[key] = button(self.tabbar, txt, tx, 0.455, w - 0.004, 0.034,
+                                        on_click=lambda k=key: self.select_tab(k), text_size=0.7)
+            tx += w + 0.002
 
         self.help_text = Text(HELP, parent=camera.ui, position=(0, -0.448), origin=(0, 0), scale=0.62,
                               color=color.rgb(0.75, 0.75, 0.78))
@@ -278,7 +303,6 @@ class SimApp:
         editor = m == "editor"
         self.panels_hidden = False
         self.left.show(not editor)
-        self.right.show(not editor and m != "test")
         self.help_text.enabled = not editor
         for b in self.auto_btns + self.tele_btns:
             b.enabled = m in ("sandbox", "test")
@@ -292,6 +316,7 @@ class SimApp:
         elif m == "match":
             self.status("Pick your AUTO and TELEOP, then press START MATCH. (Robot starts at its start pose.)")
         self.timer_text.text = {"sandbox": "SANDBOX", "match": "MATCH READY", "editor": "", "test": "TEST BENCH"}[m]
+        self.show_side()
 
     # ================================================================== opmodes
     # (folder uploads live in opmodes/<name>/ and are re-copied from the original folder on every Reload)
@@ -551,47 +576,99 @@ class SimApp:
         self.speed = float(v.rstrip("x"))
 
     # ================================================================== overlays
-    def _build_overlay_menu(self, x, y):
+    def _build_overlay_menu(self, x=None, y=None):
+        """Overlays tab (right column): one switch per overlay."""
         g = self.ov_group = Group()
-        w = 0.36
-        panel(g, x, y, w, 0.27)
-        x += 0.012
-        y -= 0.012
-        label(g, "OVERLAYS", x, y, 0.85, color.rgb(1, 0.85, 0.3))
-        button(g, "x", x + w - 0.052, y + 0.002, 0.03, 0.028, on_click=self.toggle_overlay_menu, col=BTN_STOP)
-        y -= 0.035
-        rows = (("sensors", "Sensors & cameras: ", ["off", "on"]),
-                ("trail", "Path trail: ", ["off", "on"]),
-                ("ghost", "Ghost (code's position): ", ["off", "telemetry", "odometry"]),
-                ("frame", "Telemetry X/Y from: ", list(overlay_data.FRAMES)))
+        XR = window.aspect_ratio / 2 - 0.36
+        panel(g, XR, 0.415, 0.35, 0.78)
+        x, y = XR + 0.015, 0.405
+        label(g, "OVERLAYS", x, y, 0.95, color.rgb(1, 0.85, 0.3))
+        button(g, "All on", x + 0.17, y + 0.004, 0.072, 0.026, on_click=lambda: self.set_all_overlays(True),
+               text_size=0.6)
+        button(g, "All off", x + 0.248, y + 0.004, 0.072, 0.026, on_click=lambda: self.set_all_overlays(False),
+               text_size=0.6)
+        y -= 0.04
+        self.ov_btns = {}
+        for key, txt in OV_ITEMS:
+            col = OV_SWATCH.get(key)
+            if col is not None:
+                g.add(Entity(parent=camera.ui, model="quad", origin=(-0.5, 0.5), position=(x, y - 0.009, 0),
+                             scale=(0.012, 0.012), color=COLS[col]))
+            self.ov_btns[key] = button(g, txt, x + 0.018, y, 0.302, 0.028,
+                                       on_click=lambda k=key: self.set_overlay(k, not self.ov[k]), text_size=0.62)
+            y -= 0.032
+        y -= 0.006
         self.ov_cycles = {}
-        for key, prefix, opts in rows:
-            cur = self.ov[key] if isinstance(self.ov[key], str) else ("on" if self.ov[key] else "off")
-            self.ov_cycles[key] = Cycle(g, x, y, w - 0.024, opts, cur,
-                                        lambda v, key=key: self.set_overlay(key, v), prefix=prefix)
-            y -= 0.036
-        self.ov_info = label(g, "", x, y - 0.004, 0.6, color.rgb(0.8, 0.9, 1))
-        y -= 0.05
-        button(g, "Clear trail", x, y, 0.12, 0.03, on_click=self.clear_trail)
+        for key, prefix, opts in (("ghost", "Ghost (code's position): ", ["off", "telemetry", "odometry"]),
+                                  ("frame", "Telemetry X/Y from: ", list(overlay_data.FRAMES))):
+            self.ov_cycles[key] = Cycle(g, x, y, 0.32, opts, self.ov[key],
+                                        lambda v, key=key: self.set_overlay(key, v), h=0.028, prefix=prefix)
+            y -= 0.032
+        button(g, "Clear trail", x, y, 0.12, 0.028, on_click=self.clear_trail, text_size=0.62)
+        y -= 0.038
+        self.ov_info = label(g, "", x, y, 0.55, color.rgb(0.8, 0.9, 1))
+        self._ov_refresh()
         g.show(False)
 
+    def _ov_refresh(self):
+        for k, b in getattr(self, "ov_btns", {}).items():
+            on = self.ov[k]
+            b.color = BTN_ON if on else BTN
+            b.text = ("on    " if on else "off   ") + dict(OV_ITEMS)[k]
+        self.sensor_btn.color = BTN_ON if self._overlays_on() or self.side_tab == "overlays" else BTN
+
     def toggle_overlay_menu(self):
-        on = not self.ov_group.items[0].enabled
-        self.ov_group.show(on)
-        self.sensor_btn.color = BTN_ON if on or self._overlays_on() else BTN
-        if on:
+        self.select_tab("main" if self.side_tab == "overlays" else "overlays")
+
+    def select_tab(self, t):
+        if t == "constants" and self.mode == "editor":
+            return
+        self.side_tab = t
+        self.show_side()
+        if t == "overlays":
             self._ov_info()
 
+    def show_side(self):
+        """Right column: the tab bar, then the chosen tab (score / test bench / shot tuner, overlays, constants)."""
+        hidden = getattr(self, "panels_hidden", False) or self.mode == "editor"
+        main = self.side_tab == "main"
+        self.tabbar.show(not hidden)
+        first = "Shot tuner" if self.tuner else ("Test bench" if self.mode == "test" else "Score")
+        self.tab_btns["main"].text = first
+        for k, b in self.tab_btns.items():
+            b.color = BTN_ON if k == self.side_tab else BTN
+        self.right.show(not hidden and main and not self.tuner and self.mode != "test")
+        if self.mode == "test":
+            self.bench.group.show(not hidden and main)
+        if self.tuner:
+            self.tuner["group"].show(not hidden and main)
+        self.ov_group.show(not hidden and self.side_tab == "overlays")
+        want = not hidden and self.side_tab == "constants"
+        if want != self.const_tab.visible:
+            self.const_tab.show(want)
+        self._ov_refresh()
+
+    SENSOR_KEYS = ("distance", "camera", "tags", "touch")
+    PHYSICS_KEYS = ("wheels", "velocity", "imu", "power", "shot")
+
     def _overlays_on(self):
-        return self.ov["sensors"] or self.ov["trail"] or self.ov["ghost"] != "off"
+        return any(self.ov[k] for k, _ in OV_ITEMS) or self.ov["ghost"] != "off"
+
+    def set_all_overlays(self, on):
+        for k, _ in OV_ITEMS:
+            self.ov[k] = on
+        self.set_overlay("ghost", "telemetry" if on else "off")
+        if "ghost" in self.ov_cycles:
+            self.ov_cycles["ghost"].set_options(self.ov_cycles["ghost"].options, self.ov["ghost"])
 
     def set_overlay(self, key, v):
-        self.ov[key] = (v == "on") if key in ("sensors", "trail") else v
-        if key == "sensors":
-            self.show_sensors = self.ov["sensors"]
+        self.ov[key] = v
+        sensors = any(self.ov[k] for k in self.SENSOR_KEYS)
+        if sensors != self.show_sensors:
+            self.show_sensors = sensors
             for rv in self.robot_views:
                 rv.set_markers_visible(self.show_sensors or self.mode == "editor")
-        self.sensor_btn.color = BTN_ON
+        self._ov_refresh()
         self._ov_info()
         if self.rp:
             self._rp_show()
@@ -606,8 +683,11 @@ class SimApp:
             r = self.robot
             # sensor beams / camera views: every frame while shown, else 10x a second (only for the replay)
             last = getattr(self, "_sensor_cache", None)
-            if self.show_sensors or last is None or abs(self.world.time - last[0]) >= 0.1:
-                last = self._sensor_cache = (self.world.time, overlay_data.sensor_data(self.world, r))
+            live = any(self.ov[k] for k in self.SENSOR_KEYS + self.PHYSICS_KEYS)
+            if live or last is None or abs(self.world.time - last[0]) >= 0.1:
+                sl, sb = overlay_data.sensor_data(self.world, r)
+                pl, pb = overlay_data.physics_data(self.world, r)
+                last = self._sensor_cache = (self.world.time, (sl + pl, sb + pb))
             lines, labels = last[1]
             ex = {"rid": r.id, "lines": lines, "labels": labels, "gt": None, "go": None}
             if self.runner:
@@ -644,7 +724,7 @@ class SimApp:
         return overlay_data.to_field(pose["x"], pose["y"], frame) if pose else None
 
     def _ov_info(self):
-        if not self.ov_group.items[0].enabled:
+        if not self.ov_group.items or not self.ov_group.items[0].enabled:
             return
         src = self.ov["ghost"]
         ex = self._extra or (self.overlay_extra() if not self.rp else None)
@@ -652,27 +732,26 @@ class SimApp:
             if ex and ex.get("gt"):
                 t = f"Reading '{ex['gt'][3]}' from telemetry"
             else:
-                t = ("No position in the telemetry yet. The ghost reads lines like\n"
-                     "\"Robot X / Y ft: 1.6 / 2.7\" or \"Robot X ft\" + \"Robot Y ft\"")
+                t = ("No position in the telemetry yet. The ghost reads\n"
+                     "lines like \"Robot X / Y ft: 1.6 / 2.7\"\nor \"Robot X ft\" + \"Robot Y ft\"")
         elif src == "odometry":
             t = "Odometry (Pinpoint) pose, field center frame" if ex and ex.get("go") is not None \
                 else "This robot has no odometry device"
         else:
-            t = "Ghost off. Sensors: beams, camera views, tags seen"
-        self.ov_info.text = t
+            t = "Ghost: off"
+        self.ov_info.text = t + ("\nTrail: the real path" + (" + the code's path" if src != "off" else "")
+                                 if self.ov["trail"] else "")
 
     def draw_overlays_live(self):
         ov = self.overlay
         if self.mode == "editor" or not self._overlays_on():
             ov.hide_sensors()
+            ov.show_grid(False)
             ov.ghost.enabled = False
             ov.hide_trail()
             return
         ex = self.overlay_extra()
-        if self.ov["sensors"]:
-            ov.draw_sensors(ex["lines"], ex["labels"])
-        else:
-            ov.hide_sensors()
+        self._draw_lines(ex)
         pose, frame, src = self._ghost_pose(ex)
         r = self.robot
         ov.draw_ghost(r, pose, frame, src, (r.x, r.y, r.th))
@@ -680,6 +759,19 @@ class SimApp:
             ov.draw_trail(ov.real_pts, ov.ghost_pts if self.ov["ghost"] != "off" else [], self._trail_col(r))
         else:
             ov.hide_trail()
+
+    def _draw_lines(self, ex):
+        """Sensor / physics lines and labels of the overlays that are switched on (plus the field tiles)."""
+        cat = overlay_data.CATEGORY
+        on = {k for k, _ in OV_ITEMS if self.ov[k]}
+        lines = [ln for ln in ex.get("lines") or [] if cat.get(ln[6]) in on]
+        labels = [lb for lb in ex.get("labels") or [] if cat.get(lb[4]) in on]
+        if "grid" in on or getattr(self.overlay, "grid", None) is not None:
+            self.overlay.show_grid("grid" in on, *overlay_data.grid_data())
+        if lines or labels:
+            self.overlay.draw_sensors(lines, labels)
+        else:
+            self.overlay.hide_sensors()
 
     @staticmethod
     def _trail_col(r):
@@ -692,6 +784,7 @@ class SimApp:
         ex = f.extra
         if not ex or not self._overlays_on():
             ov.hide_sensors()
+            ov.show_grid(False)
             ov.ghost.enabled = False
             ov.hide_trail()
             return
@@ -699,10 +792,7 @@ class SimApp:
         rv = next((v for v in views if v.robot.id == ex["rid"]), None)
         robot = rv.robot if rv else self.robot
         true = next(((x, y, th) for i, x, y, th in f.robots if i == ex["rid"]), (0.0, 0.0, 0.0))
-        if self.ov["sensors"]:
-            ov.draw_sensors(ex["lines"], ex["labels"])
-        else:
-            ov.hide_sensors()
+        self._draw_lines(ex)
         pose, frame, src = self._ghost_pose(ex)
         ov.draw_ghost(robot, pose, frame, src, true)
         if self.ov["trail"]:
@@ -775,8 +865,7 @@ class SimApp:
         """Tab: hide / show the side panels (also for a clean replay or MP4)."""
         self.panels_hidden = not getattr(self, "panels_hidden", False)
         self.left.show(not self.panels_hidden)
-        self.right.show(not self.panels_hidden and not self.tuner and self.mode != "test")
-        self.bench.group.show(not self.panels_hidden)
+        self.show_side()
         for b in self.auto_btns + self.tele_btns:
             b.enabled = self.mode in ("sandbox", "test") and not self.panels_hidden
         for b in self.match_btns:
@@ -1030,6 +1119,7 @@ class SimApp:
         share_camera_position()
         self.robot_cam.update(time.dt)
         self.bench.update(time.dt)
+        self.const_tab.tick()
         self.draw_overlays_live()
         self._extra = None
         self.hud_timer -= time.dt
@@ -1053,7 +1143,7 @@ class SimApp:
             self.tuner["group"].clear()
             self.tuner = None
             self.tuner_btn.color = BTN
-            self.right.show(not self.panels_hidden and self.mode not in ("editor", "test"))
+            self.show_side()
             return
         if self.mode in ("editor", "test") or self.rp:
             self.status("Open the shot tuner in Sandbox or Match mode")
@@ -1062,12 +1152,12 @@ class SimApp:
         if c is None:
             self.status("This robot has no launcher (add one in the Robot Editor)", error=True)
             return
-        self.right.show(False)
+        self.side_tab = "main"
         g = Group()
         a = window.aspect_ratio
         XR = a / 2 - 0.36
-        panel(g, XR, 0.455, 0.35, 0.82)
-        x, y = XR + 0.015, 0.445
+        panel(g, XR, 0.415, 0.35, 0.78)
+        x, y = XR + 0.015, 0.405
         label(g, "SHOT TUNER", x, y, 1.0, color.rgb(1, 0.85, 0.3))
         button(g, "x", XR + 0.305, y + 0.002, 0.03, 0.028, on_click=self.toggle_tuner, col=BTN_STOP)
         y -= 0.035
@@ -1092,6 +1182,7 @@ class SimApp:
         self.tuner = {"group": g, "info": info, "aim": aim, "result": result, "tps_text": tps_text,
                       "table": table, "tps": None, "key": None, "scan": None, "shot": None, "comp": c}
         self.tuner_btn.color = BTN_ON
+        self.show_side()
         self.tuner_tick()
         self.status("Shot tuner: move the robot (drag it) and watch which flywheel speeds score from there", seconds=9)
 

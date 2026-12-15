@@ -220,6 +220,29 @@ Overlays are recorded into replays and replay files.
 - **Servos:** position servos take 0.8 s for the full range by default (REV Smart Servo), not 0.29 s, and slow down near the target. CR servos ramp and have a deadband.
 - The example autos (Python and Java) now wait 0.5 s for the feeder servo. With that they tip the HIVE again (37 points).
 - The team's Parking Red finds the robot with the wall sensors during INIT and drives its route.
+
+### 21. Constants tab, sweeps, and an Overlays tab
+- **Right column tabs:** Score (or Test bench / Shot tuner), Overlays, Constants.
+- **Constants tab:**
+  - Every `static final` number / boolean in the Java code (114 in opmodes/), editable with - / +.
+  - The simulator compiles a copy with the new values in `opmodes/.java_tuned/`. The team's files are never changed.
+  - Values are kept in `tuning/java_constants.json` (git-ignored).
+- **Sweep:**
+  - For each value: rebuild, then a Shoot test (TeleOp at 1-5 spots near the HIVE, holding GP2 RT) or the 30 s autonomous.
+  - Table in the tab and in `reports/sweep_*.md`.
+  - First run, MAX_TURN 0.6 vs 0.3 on Main Controller: the robot turned 179° vs 88° and ended 159° vs 68° off its aim. This is the spin from losing the tag while turning fast.
+- **Overlays tab:** one switch per overlay. New ones:
+  - wheel push + slip;
+  - speed arrow;
+  - IMU vs the real heading;
+  - battery + motor current;
+  - predicted shot path (result from the Shot tuner's flight);
+  - field tiles A1-F6.
+- **fps:**
+  - The grid is built once.
+  - Hidden lines are no longer rebuilt every frame.
+  - Changing label numbers update 10x a second.
+  - All overlays on: 33-37 fps with the picture camera. None: 45-49.
 ---
 
 ## Team code (FTC-Meir-Shalev), written by the team

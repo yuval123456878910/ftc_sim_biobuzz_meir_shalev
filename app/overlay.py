@@ -2,6 +2,7 @@
 the position the robot's code thinks it is at. Draws from plain data (sim.overlay_data), live or from a
 replay frame."""
 import math
+import time as _time
 
 from ursina import Entity, Mesh, Text, Vec3, color, destroy, scene
 from ursina.models.procedural.cylinder import Cylinder
@@ -11,7 +12,11 @@ from .scene import V
 from sim.overlay_data import to_field
 
 COLS = [color.rgba(1, 0.25, 0.25, 1), color.rgba(1, 0.6, 0.6, 0.45), color.rgba(0.3, 0.9, 1, 0.8),
-        color.rgba(0.3, 1, 0.4, 1), color.rgba(1, 1, 0.3, 1)]
+        color.rgba(0.3, 1, 0.4, 1), color.rgba(1, 1, 0.3, 1),
+        # wheels, wheel slipping, speed, IMU, battery / current, shot path, field tiles (sim.overlay_data)
+        color.rgba(0.45, 1, 0.55, 1), color.rgba(1, 0.2, 0.2, 1), color.rgba(1, 1, 1, 0.9),
+        color.rgba(1, 0.55, 1, 1), color.rgba(1, 0.8, 0.35, 1), color.rgba(1, 0.65, 0.2, 1),
+        color.rgba(0.85, 0.9, 1, 0.55)]
 GHOST = color.rgba(1, 1, 1, 0.35)
 TRAIL_Z = 0.35
 
@@ -22,9 +27,16 @@ def _line_entity(thickness):
     return Entity(model=m, shader=unlit_shader)
 
 
-def _set_lines(e, verts, cols):
+def _set_lines(e, verts, cols, key=None):
+    """Replace the lines (skipped when nothing changed: rebuilding a mesh every frame costs frame rate)."""
     if not verts:
+        if getattr(e, "_lines_key", None) == "empty":
+            return
+        key = "empty"
         verts, cols = [Vec3(0, 0, 0), Vec3(0, 0, 0)], [color.clear, color.clear]
+    elif key is not None and getattr(e, "_lines_key", None) == key:
+        return
+    e._lines_key = key
     e.model.vertices = verts
     e.model.colors = cols
     e.model.generate()
@@ -68,12 +80,19 @@ class Overlay:
         for i, t in enumerate(self.labels):
             if i < len(labels):
                 x, y, z, txt, c = labels[i]
-                t.enabled = True
-                t.position = V(x, y, z)
+                if not t.enabled:
+                    t.enabled = True
+                key = (x, y, z, c)
+                if getattr(t, "_ov_key", None) != key:
+                    t._ov_key = key
+                    t.position = V(x, y, z)
+                    t.color = COLS[c]
                 if t.text != txt:
-                    t.text = txt
-                t.color = COLS[c]
-            else:
+                    now = _time.perf_counter()               # numbers that change every frame: 10 times a second
+                    if now - getattr(t, "_ov_t", 0.0) >= 0.1 or len(t.text) == 0:
+                        t._ov_t = now
+                        t.text = txt
+            elif t.enabled:
                 t.enabled = False
 
     def hide_sensors(self):
@@ -141,7 +160,33 @@ class Overlay:
                     continue
                 verts += [V(a[0], a[1], TRAIL_Z), V(b[0], b[1], TRAIL_Z)]
                 cols += [col, col]
-        _set_lines(self.trail, verts, cols)
+        key = (len(real_pts), len(ghost_pts), tuple(real_pts[-1]) if real_pts else None,
+               tuple(ghost_pts[-1]) if ghost_pts and ghost_pts[-1] else None, tuple(real_col))
+        _set_lines(self.trail, verts, cols, key)
+
+    def show_grid(self, on, lines=None, labels=None):
+        """Field tiles: built once (they never move), then only shown / hidden."""
+        g = getattr(self, "grid", None)
+        if g is None:
+            if not on:
+                return
+            g = self.grid = _line_entity(2)
+            hide_from_robot_cameras(g)
+            verts, cols = [], []
+            for ax, ay, az, bx, by, bz, c in lines:
+                verts += [V(ax, ay, az), V(bx, by, bz)]
+                cols += [COLS[c], COLS[c]]
+            _set_lines(g, verts, cols, "grid")
+            self.grid_labels = []
+            for x, y, z, txt, c in labels:
+                t = Text(parent=scene, text=txt, scale=110, origin=(0, 0), position=V(x, y, 0.3), color=COLS[c],
+                         rotation_x=90)
+                hide_from_robot_cameras(t)
+                self.grid_labels.append(t)
+        if g.enabled != on:
+            g.enabled = on
+            for t in self.grid_labels:
+                t.enabled = on
 
     def hide_trail(self):
         _set_lines(self.trail, [], [])

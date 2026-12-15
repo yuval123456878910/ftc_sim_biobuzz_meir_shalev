@@ -187,7 +187,7 @@ Your code's tags come from the camera's **picture**: the simulator draws what th
 - While the picture is used, the simulation never runs further than one camera frame per screen frame.
 - The *ideal* camera model always uses geometry, with no picture.
 - Exposure comes from the robot config (**Exposure (ms)**) unless the code sets it with `portal.getCameraControl(ExposureControl.class)` (`setMode(Manual)` + `setExposure`). `GainControl.setGain` changes brightness and noise (see *Exposure and gain* above). `FocusControl` reports *not supported* (the lens is focused by hand). `WhiteBalanceControl` and `PtzControl` are accepted but change nothing.
-- With **Overlays → sensors** on, the camera label shows how old the frame is and how many tags in view were not found.
+- With the **Camera view** overlay on, the camera label shows how old the frame is and how many tags in view were not found.
 
 **Limelight 3A:** add a camera (Webcam) device with the Limelight's name; `hardwareMap.get(Limelight3A.class, name)`
 then returns a simulated Limelight. If the name is missing, or the device has another type (for example a distance sensor),
@@ -259,12 +259,24 @@ run, but nothing is scored: the event says what it *would* cost. Test pinning wi
 
 ## Overlays
 
-Press **Overlays** at the top. Everything here is also recorded into replays (and replay files), so you can
-switch it on while watching a replay.
+The right column has three tabs: **Score** (or **Test bench** / **Shot tuner**), **Overlays** and **Constants**.
+The **Overlays** tab (also the **Overlays** button at the top) has an on/off switch for each overlay, plus
+**All on** / **All off**. The overlays are recorded into replays (and replay files), so you can switch them on
+while watching a replay. With every overlay on, the app still runs at 30+ fps.
 
-* **Sensors & cameras:** each distance sensor's beam to what it hits, with the distance (or "nothing in 78 in");
-  each camera's view (the Limelight too) as a pyramid, with a green line and frame around every AprilTag it can
-  see right now and its distance; touch sensors say when they are pressed. It is exactly what your code gets.
+* **Distance sensor beams:** each distance sensor's beam to what it hits, with the reading (or "nothing in 78 in").
+* **Camera view:** each camera's view (the Limelight too) as a pyramid, with how old the code's frame is.
+* **AprilTags the code sees:** a green line and frame around every tag in the code's frame, with its distance.
+* **Touch sensors pressed.**
+* **Wheel push + slip:** an arrow at each wheel for the force it pushes with (mecanum wheels push at 45°).
+  It turns red with "slips" when the wheel spins faster than the robot moves.
+* **Robot speed arrow:** where the robot will be in 0.5 s, with its speed and turn rate.
+* **IMU heading vs the real heading:** a pink arrow for where the IMU says the robot faces, against a line for
+  where it really faces, with the difference.
+* **Battery voltage + motor current:** above the robot. Shows the battery sag and the motors that pull current.
+* **Where a ball would fly now:** while the flywheel spins, the path a ball would take at its current speed,
+  and whether it would score.
+* **Field tiles A1 .. F6:** the tile grid and names (A = red wall, 1 = audience wall), like `ArenaGrid`.
 * **Path trail:** a line where the robot really drove (and the ghost's path in white).
 * **Ghost (code's position):** a see-through robot where your code *thinks* the robot is, with how far off it is.
   * *telemetry*: read from your telemetry. It understands lines like `Robot X / Y ft: 1.6 / 2.7`,
@@ -275,6 +287,36 @@ switch it on while watching a replay.
   * **Telemetry X/Y from:** *A1 corner* = feet from the A (red) wall and the 1 (audience) wall, like the
     `ArenaGrid` grid; *field center* = the FTC field frame (0, 0 in the middle, like AprilTag `robotPose`).
   * Without a heading in the telemetry the ghost is a circle instead of a robot.
+
+## Java constants (Constants tab)
+
+The **Constants** tab lists every `static final` number and true/false in your Java code (`TURN_KP`, `MAX_TURN`,
+`TAG_TIMEOUT_MS`, `EXPOSURE_MS` ...), by folder and file. **Your Java files are never changed:** the simulator
+compiles a copy (in `opmodes/.java_tuned/`) with your new values. The values are kept in
+`tuning/java_constants.json` until you undo them. When a value works, copy it into your code yourself.
+
+* **- / +** change a value (Shift = 4x bigger steps). Changed values are yellow; **undo** puts one back.
+* **Apply: rebuild + restart OpMode** compiles the code with the values (~2-3 s) and restarts the OpMode that
+  was running. Java copies `static final` numbers into the code when it compiles, which is why it has to rebuild.
+* Click a name to see where it is and how it's written:
+  * `Math.toRadians(2)`: you change the 2.
+  * `8.9 / 12.0`: it becomes one number.
+  * A constant made from others (`TICKS_PER_REV / ...`) can't be changed; change the ones it uses.
+* **Sweep this...** tries a range of values (**From**, **To**, **Values**). For each value it rebuilds the code
+  and runs a test:
+  * **Shoot test (TeleOp):** puts the robot at 1-5 spots 5-6 ft from its HIVE, turned 20-25° away from aiming.
+    Runs the selected TeleOp and holds a control (GP2 RT by default) for some seconds.
+  * **Autonomous (30 s):** runs the selected autonomous from the robot's start pose.
+
+  The results show in the tab and are saved to `reports/sweep_<NAME>_<time>.md`. Afterwards the constant goes
+  back to the value it had before the sweep.
+
+  | Test | Columns |
+  |---|---|
+  | Shoot test | shots fired, shots scored, time to the first shot, how far the robot turned, runs where it spun around (more than 270°), how far off its aim it ended |
+  | Autonomous | shots, scores, HIVE tips, how far it drove, the tile it ended on, crashes |
+
+  The sweep runs at the sim's normal speed, with the camera mode set in Test bench → Camera.
 
 ## Replay
 
@@ -349,7 +391,8 @@ Click **Report** in the top bar to save it. At the end of a match it is saved au
   Use **Both** to test a two-driver TeleOp alone. Example: in the Meir Shalev Main Controller, WASD drives
   (gamepad 1) and C (right trigger = R2 on gamepad 2) shoots.
 * **P** pause, **Tab** hide the side panels, **F5** reload OpModes after you edit them (no restart needed).
-* **Overlays** opens the overlay menu (sensors, cameras, path trail, ghost robot); see [Overlays](#overlays).
+* **Overlays** opens the Overlays tab (each overlay on / off); see [Overlays](#overlays). The **Constants** tab
+  changes your Java code's constants; see [Java constants](#java-constants-constants-tab).
 
 ## Writing OpModes
 
@@ -492,7 +535,7 @@ The robot code only gets what a real sensor would measure. No sensor reads the r
 | **Pinpoint** | Its pods roll on the tiles; its own gyro gives the heading. | Follows the real ground motion (also when pushed), with a small scale error and drift. Picking the robot up and putting it down (dragging it) moves nothing: the pods are off the ground. |
 | **AprilTag `robotPose`** (Java) | Worked out like the SDK: the tag as the code sees it, where the tag library says the tag is, and the camera mount from `setCameraPose`. | A wrong `setCameraPose` or missing lens calibration gives a wrong pose. The library has each tag where it is at the start of the match, so tags on a tipped HIVE give a wrong pose. Without `setCameraPose`, `robotPose` is null (like the SDK). |
 
-The **Sensors & cameras** overlay draws each distance sensor's beam as long as its reading. Red means it has a reading; gray means "no reading".
+The **Distance sensor beams** overlay draws each distance sensor's beam as long as its reading. Red means it has a reading; gray means "no reading".
 
 ## How the game is simulated (and what's approximate)
 
@@ -517,6 +560,9 @@ robots/              robot config JSON files
 sim/                 game logic: geometry, physics, robot, FTC hardware API, OpMode runner, match/scoring,
                      java_bridge.py (compiles and runs Java OpModes)
 app/                 3D view and UI (Ursina): scene, robot view + model import, editor, camera,
-                     test_bench.py, robot_camera.py (draws the robot camera's picture)
+                     test_bench.py, robot_camera.py (draws the robot camera's picture),
+                     const_tab.py (Constants tab + sweeps)
+sim/java_consts.py   finds the Java constants, compiles a copy with changed values
+tuning/              your changed constants (java_constants.json, this PC only)
 sim/tag_detect.py    AprilTag 36h11 detection on that picture (OpenCV)
 ```

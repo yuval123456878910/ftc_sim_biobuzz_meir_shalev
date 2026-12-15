@@ -6,6 +6,10 @@ __pycache__/
 java_runtime/build/
 opmodes/.java_build/
 opmodes/.java_skipped
+opmodes/.java_tuned/
+
+# constants changed in the Constants tab (this PC only)
+tuning/
 
 # local link from an uploaded code folder to its original location (this PC only)
 .source_link

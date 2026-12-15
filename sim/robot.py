@@ -785,6 +785,7 @@ class Robot:
             return
         rows = self.wheel_rows()
         fwd, side = rot(self.vx, self.vy, -self.th)
+        self.wheel_force_n = {}                     # N, + = pushes the robot forward along the wheel (overlay)
         Q = [0.0, 0.0, 0.0]                        # force forward, force left (N), torque (N m)
         amps = 0.0
         for key in self.WHEEL_KEYS:
@@ -793,6 +794,7 @@ class Robot:
             row = rows[key]
             s = row[0] * fwd + row[1] * side + row[2] * self.w
             f, _, _, a = self.wheel_force(key, duty[key], s)
+            self.wheel_force_n[key] = f
             amps += a
             Q[0] += f * row[0]
             Q[1] += f * row[1]
@@ -841,6 +843,7 @@ class Robot:
                      "pod": (rng.gauss(0.0, self.POD_SCALE), rng.gauss(0.0, self.POD_SCALE))}
         self.odo_vel = (0.0, 0.0)
         self.imu_yaw = 0.0              # what the IMU has added up since power-up
+        self.imu_th0 = self.th          # true heading at power-up (IMU heading on the field = imu_th0 + imu_yaw)
         self.imu_rate = 0.0
         self.pp_track = [self.x, self.y, self.th]      # where the pinpoint last saw the robot (true pose)
         self.pp_pose = [0.0, 0.0, 0.0]                # the pinpoint's own pose estimate (field frame, from power-up)
