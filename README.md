@@ -112,9 +112,9 @@ python main.py robots\meir_shalev.json
 
 | Mode | What it is for |
 |---|---|
-| **Sandbox** | Free play. INIT / START / STOP any autonomous or TeleOp whenever you like. Drag the robot or any ball with the left mouse button (mouse wheel while dragging = rotate the robot). An autonomous stops itself after 30 s, like the Driver Station timer. |
+| **Sandbox** | Free play. INIT / START / STOP any autonomous or TeleOp whenever you like. Each HIVE tip makes that alliance's human player enter one NECTAR into its LOADING ZONE (~1.5 s later), until all 5 are in. Drag the robot or any ball with the left mouse button (mouse wheel while dragging = rotate the robot). An autonomous stops itself after 30 s, like the Driver Station timer. |
 | **Test bench** | Check the robot part by part, like on the pit table (see *Test bench* below). Your OpModes still run from the left panel. |
-| **Match** | One full match: AUTO 0:30, an 8 s transition, then TELEOP 2:00 (the last 60 s is the endgame). Pick your AUTO and TELEOP and press **START MATCH**. The field and robots reset, your auto runs, then your TeleOp is initialized and started for you. The score is live, and FINAL appears when the match ends. The human player enters NECTAR into your LOADING ZONE automatically each time your HIVE tips (switch to manual with the HP button, then press **N**). |
+| **Match** | One full match: AUTO 0:30, an 8 s transition, then TELEOP 2:00 (the last 60 s is the endgame). Pick your AUTO and TELEOP and press **START MATCH**. The field and robots reset, your auto runs, then your TeleOp is initialized and started for you. The score is live, and FINAL appears when the match ends. The human player enters NECTAR into your LOADING ZONE automatically each time your HIVE tips (switch to manual with the HP button, then press **N**). A tip during AUTO unlocks a NECTAR that comes in when TELEOP starts. |
 
 **Random start (like a real match):** with **Start: random** (the default), START MATCH puts every robot at a random
 spot that follows rule G304: on its own ALLIANCE side (columns A-C for red, D-F for blue), touching the perimeter

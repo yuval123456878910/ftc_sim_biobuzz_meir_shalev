@@ -14,6 +14,7 @@ class Match:
         self.unlocked = {"red": 0, "blue": 0}
         self.entered = {"red": 0, "blue": 0}
         self.enter_delay = {"red": 0.0, "blue": 0.0}
+        self.sandbox_pending = {"red": 0, "blue": 0}   # Sandbox: tips whose NECTAR the human player still owes
         self.auto_human_player = True
         self.random_start = True     # START MATCH puts robots at a random legal start (G304)
         self.listeners = []          # callables(phase) when the phase changes
@@ -31,6 +32,7 @@ class Match:
         self.final = None
         self.unlocked = {"red": 0, "blue": 0}
         self.entered = {"red": 0, "blue": 0}
+        self.sandbox_pending = {"red": 0, "blue": 0}
         self.referee.reset()
         self._set_phase("auto")
 
@@ -60,13 +62,32 @@ class Match:
         return self.phase == "teleop" and self.time_left() <= G.ENDGAME_TIME
 
     def _on_tip(self, hive):
+        al = hive.alliance
         if self.running:
-            self.unlocked[hive.alliance] += 1
-            self.enter_delay[hive.alliance] = 1.5
+            self.unlocked[al] += 1
+            self.enter_delay[al] = 1.5
+            if self.phase in ("auto", "transition"):
+                self.world.log(f"{al} NECTAR unlocked: the human player enters it when TELEOP starts")
+        else:
+            # Sandbox: no match clock, so the human player enters one NECTAR per tip right away
+            self.sandbox_pending[al] += 1
+            self.enter_delay[al] = 1.5
 
     # ------------------------------------------------------------------ step
     def step(self, dt):
         if not self.running:
+            if self.auto_human_player and self.phase == "idle":
+                for al in ("red", "blue"):
+                    if self.sandbox_pending[al] <= 0:
+                        continue
+                    self.enter_delay[al] = max(0.0, self.enter_delay[al] - dt)
+                    if self.enter_delay[al] <= 0:
+                        if self.world.enter_nectar(al):
+                            self.sandbox_pending[al] -= 1
+                        else:
+                            self.sandbox_pending[al] = 0         # all 5 already entered
+                            self.world.log(f"{al} has no NECTAR left to enter")
+                        self.enter_delay[al] = 1.0
             return
         self.t += dt
         if self.phase == "auto" and self.t >= G.AUTO_TIME:

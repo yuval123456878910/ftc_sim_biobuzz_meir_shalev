@@ -533,6 +533,7 @@ class SimApp:
         if self.match.running:
             self.match.abort()
         self.world.reset_field()
+        self.match.sandbox_pending = {"red": 0, "blue": 0}
         self.field_view.sync_balls(force=True)
         self.new_report()
         self.status("Field reset")
