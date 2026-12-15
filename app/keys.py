@@ -397,3 +397,86 @@ def save_reader(v):
     os.makedirs(os.path.dirname(p), exist_ok=True)
     with open(p, "w", encoding="utf-8") as f:
         json.dump(data, f, indent=2, ensure_ascii=False)
+
+
+# --------------------------------------------------------------------------- USB controllers
+class Controllers:
+    """The USB controllers (gamepads) and which FTC gamepad each one is.
+
+    Ursina reads the controller list once at start-up; here it is read again whenever a controller is plugged in
+    or out. Controller i sends its values as held_keys["gamepad ..."] (i = 0) or held_keys["gamepad_<i> ..."].
+    Each one is FTC gamepad 1, gamepad 2 or not used: chosen in the Keys tab, or like on the Driver Station by
+    holding Start + A (gamepad 1) or Start + B (gamepad 2) on it."""
+
+    def __init__(self, on_note=None):
+        import builtins
+        self.base = builtins.base
+        self.on_note = on_note or (lambda t: None)
+        self.slots = []                     # FTC gamepad number (1, 2, or 0 = not used) per controller
+        self.names = []
+        self.base.accept("connect-device", self._changed, [True])
+        self.base.accept("disconnect-device", self._changed, [False])
+        self.refresh(note=False)
+
+    @staticmethod
+    def prefix(i):
+        return "gamepad" if i == 0 else f"gamepad_{i}"
+
+    def refresh(self, note=True):
+        from panda3d.core import InputDevice
+        from ursina import held_keys, input_handler
+        try:
+            from ursina import gamepad as ug
+        except Exception:
+            return
+        devs = list(self.base.devices.getDevices(InputDevice.DeviceClass.gamepad))
+        old = dict(zip(self.names, self.slots))
+        for k in [k for k in list(held_keys.keys()) if k.startswith("gamepad")]:
+            held_keys[k] = 0
+        input_handler.gamepads = devs
+        ug.connect_all()
+        self.names = [getattr(d, "name", "") or f"controller {i + 1}" for i, d in enumerate(devs)]
+        slots, used = [], set()
+        for n in self.names:                 # keep a controller's choice; new ones fill gamepad 1, then 2
+            s = old.get(n)
+            if s is None:
+                s = next((g for g in (1, 2) if g not in used), 0)
+            slots.append(s)
+            if s:
+                used.add(s)
+        self.slots = slots
+        if note:
+            self.on_note("Controllers: " + ("; ".join(f"{n} = gamepad {s}" if s else f"{n} = not used"
+                                                       for n, s in zip(self.names, self.slots)) or "none")
+                         + ". Start + A / Start + B on a controller, or the Keys tab, changes it.")
+
+    def _changed(self, connected, *args):
+        self.refresh()
+
+    def set_slot(self, i, g):
+        """Controller i becomes FTC gamepad g (another controller that was g is swapped)."""
+        if i >= len(self.slots):
+            return
+        old = self.slots[i]
+        for j, s in enumerate(self.slots):
+            if j != i and s == g and g:
+                self.slots[j] = old
+        self.slots[i] = g
+
+    def index_for(self, g):
+        """Controller index that is FTC gamepad g, or None."""
+        for i, s in enumerate(self.slots):
+            if s == g:
+                return i
+        return None
+
+    def check_start_combo(self):
+        """Start + A / Start + B held on a controller: make it gamepad 1 / 2 (like the Driver Station)."""
+        from ursina import held_keys
+        for i in range(len(self.slots)):
+            p = self.prefix(i)
+            if held_keys[f"{p} start"]:
+                for btn, g in (("a", 1), ("b", 2)):
+                    if held_keys[f"{p} {btn}"] and self.slots[i] != g:
+                        self.set_slot(i, g)
+                        self.on_note(f"{self.names[i]} is now gamepad {g} (Start + {btn.upper()})")

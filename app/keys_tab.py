@@ -85,6 +85,13 @@ class KeysTab:
         button(g, f"Gamepads: {'on' if on else 'off (keyboard only)'}", x, y, 0.32, 0.028,
                on_click=self.toggle_gamepads, text_size=0.55, col=BTN if on else BTN_STOP)
         y -= 0.033
+        ctl = getattr(app, "controllers", None)
+        for i, name in enumerate((ctl.names if ctl else [])[:3]):
+            opts = ["gamepad 1", "gamepad 2", "not used"]
+            cur = f"gamepad {ctl.slots[i]}" if ctl.slots[i] else "not used"
+            Cycle(g, x, y, 0.32, opts, cur, lambda v, i=i: self.set_slot(i, v), h=0.026,
+                  prefix=f"{name[:22]} = ")
+            y -= 0.03
         self.pad_text = label(g, "", x, y, 0.45, GREY)
         self.tick()
 
@@ -98,15 +105,15 @@ class KeysTab:
             self.held_text.text = ("Pressed now: " + ", ".join(on)) if on else "Pressed now: nothing"
             pads = K.gamepad_info()
             if not pads:
-                self.pad_text.text = "No gamepad found."
+                self.pad_text.text = "No controller found (plug it in: it shows up here)."
             else:
                 lines = []
-                for i, (name, v) in enumerate(pads[:2]):
+                for i, (name, v) in enumerate(pads[:3]):
                     moving = any(abs(a) > 0.1 for a in v.values())
-                    lines.append(f"gamepad {i + 1}: {name[:28]}  L {v['left stick x']:+.1f} {v['left stick y']:+.1f}"
+                    lines.append(f"{i + 1}: {name[:26]}  L {v['left stick x']:+.1f} {v['left stick y']:+.1f}"
                                  f"  R {v['right stick x']:+.1f} {v['right stick y']:+.1f}"
                                  + ("  MOVING" if moving and self.app.use_gamepads else ""))
-                lines.append("A stick that moves by itself (not a real gamepad)?\nSwitch gamepads off.")
+                lines.append("Start + A / Start + B on a controller makes it gamepad 1 / 2.")
                 self.pad_text.text = "\n".join(lines)
         except Exception:
             pass
@@ -151,6 +158,12 @@ class KeysTab:
 
     def set_reader(self, v):
         self.app.set_reader(v)
+        self.build()
+
+    def set_slot(self, i, v):
+        ctl = self.app.controllers
+        ctl.set_slot(i, {"gamepad 1": 1, "gamepad 2": 2}.get(v, 0))
+        self.app.status(f"{ctl.names[i]} = {v}")
         self.build()
 
     def toggle_gamepads(self):

@@ -405,7 +405,11 @@ Click **Report** in the top bar to save it. At the end of a match it is saved au
 ## Controls
 
 * **Camera:** right-drag rotates, middle-drag (or Shift + right-drag) pans, wheel zooms. Keys **1-5** switch between the audience, top, red driver, blue driver and follow-robot views.
-* **Gamepads:** the 1st USB/Xbox/PlayStation controller is `gamepad1` and the 2nd is `gamepad2`.
+* **Gamepads:** USB / Xbox / PlayStation controllers, like the REV USB gamepad (REV-31-2983). The 1st one found
+  is `gamepad1` and the 2nd is `gamepad2`. To change it, hold **Start + A** on a controller (it becomes gamepad 1)
+  or **Start + B** (gamepad 2), like on the Driver Station, or pick it in the **Keys** tab. Controllers can be
+  plugged in while the simulator runs. Example: drive with the keyboard (gamepad 1, F2) and shoot with one
+  controller as gamepad 2 (Start + B).
 * **Keyboard:** it stands in for a gamepad: W/A/S/D left stick, arrow keys right stick, K=A (cross), L=B (circle),
   J=X (square), I=Y (triangle), Q/E bumpers, Z/C triggers, T/G/F/H dpad, Enter=start, Backspace=back.
   The **Keys:** button at the top (or **F2**) picks which gamepad it controls: **GP1**, **GP2**, or **Both**.

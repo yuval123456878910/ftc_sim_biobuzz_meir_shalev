@@ -148,6 +148,7 @@ class SimApp:
         self.build_ui()
         self.load_opmodes()
         self.set_reader(keymap.load_reader(), save=False)        # the keyboard reader chosen in the Keys tab
+        self.controllers = keymap.Controllers(on_note=lambda t: (self.status(t, seconds=12), self.keys_tab.build()))
         changed = [n for c, n, _f, _v in keymap.CONTROLS if self.key_binds.get(c) != keymap.DEFAULT_BINDS.get(c)]
         if changed:
             self.status("Your own keys from the Keys tab are on (" + ", ".join(changed[:4])
@@ -1061,9 +1062,14 @@ class SimApp:
             else:
                 keys_btn[field] = keys_btn.get(field, 0) or (1 if down else 0)
         target = self.keys_target
-        for gp, prefix, use_keys in ((self.gamepad1, "gamepad", target in ("GP1", "Both")),
-                                     (self.gamepad2, "gamepad_1", target in ("GP2", "Both"))):
-            p = ((lambda name, prefix=prefix: hk[f"{prefix} {name}"]) if self.use_gamepads
+        ctl = getattr(self, "controllers", None)
+        if ctl is not None:
+            ctl.check_start_combo()
+        for gp, num, use_keys in ((self.gamepad1, 1, target in ("GP1", "Both")),
+                                  (self.gamepad2, 2, target in ("GP2", "Both"))):
+            idx = ctl.index_for(num) if ctl is not None else (num - 1)
+            prefix = keymap.Controllers.prefix(idx) if idx is not None else None
+            p = ((lambda name, prefix=prefix: hk[f"{prefix} {name}"]) if self.use_gamepads and prefix
                  else (lambda name: 0))
             axes = {
                 "left_stick_x": p("left stick x"), "left_stick_y": -p("left stick y"),
