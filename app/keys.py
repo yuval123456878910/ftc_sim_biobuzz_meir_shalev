@@ -148,3 +148,65 @@ class KeyReader:
             return "Key test: press some keys"
         pairs = ", ".join(f"{t} (position code: {r})" if r != t else t for r, t in self.recent)
         return f"Key test [{self.mode}]: {pairs}"
+
+
+# --------------------------------------------------------------------------- keyboard -> gamepad bindings
+# (control, name shown in the Keys tab, gamepad field, value while held)
+CONTROLS = [
+    ("ls_up", "Left stick up", "left_stick_y", -1.0), ("ls_down", "Left stick down", "left_stick_y", 1.0),
+    ("ls_left", "Left stick left", "left_stick_x", -1.0), ("ls_right", "Left stick right", "left_stick_x", 1.0),
+    ("rs_up", "Right stick up", "right_stick_y", -1.0), ("rs_down", "Right stick down", "right_stick_y", 1.0),
+    ("rs_left", "Right stick left", "right_stick_x", -1.0), ("rs_right", "Right stick right", "right_stick_x", 1.0),
+    ("lt", "Left trigger (L2)", "left_trigger", 1.0), ("rt", "Right trigger (R2)", "right_trigger", 1.0),
+    ("a", "A (cross)", "a", 1), ("b", "B (circle)", "b", 1), ("x", "X (square)", "x", 1), ("y", "Y (triangle)", "y", 1),
+    ("lb", "Left bumper (L1)", "left_bumper", 1), ("rb", "Right bumper (R1)", "right_bumper", 1),
+    ("dpad_up", "Dpad up", "dpad_up", 1), ("dpad_down", "Dpad down", "dpad_down", 1),
+    ("dpad_left", "Dpad left", "dpad_left", 1), ("dpad_right", "Dpad right", "dpad_right", 1),
+    ("start", "Start (options)", "start", 1), ("back", "Back (share)", "back", 1),
+]
+DEFAULT_BINDS = {"ls_up": "w", "ls_down": "s", "ls_left": "a", "ls_right": "d",
+                 "rs_up": "up arrow", "rs_down": "down arrow", "rs_left": "left arrow", "rs_right": "right arrow",
+                 "lt": "z", "rt": "c", "a": "k", "b": "l", "x": "j", "y": "i", "lb": "q", "rb": "e",
+                 "dpad_up": "t", "dpad_down": "g", "dpad_left": "f", "dpad_right": "h",
+                 "start": "enter", "back": "backspace"}
+# keys the simulator itself uses (binding them to a control does both)
+APP_KEYS = {"1": "camera 1", "2": "camera 2", "3": "camera 3", "4": "camera 4", "5": "camera 5", "p": "pause",
+            "tab": "hide panels", "n": "enter NECTAR", "f2": "keyboard gamepad", "f3": "key reading",
+            "f4": "key test", "f5": "reload", "escape": "cancel", "space": "replay play"}
+
+
+def _binds_file():
+    import os
+    return os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tuning", "keys.json")
+
+
+def load_binds():
+    import json
+    out = dict(DEFAULT_BINDS)
+    try:
+        with open(_binds_file(), encoding="utf-8") as f:
+            data = json.load(f)
+        out.update({k: v for k, v in data.get("binds", {}).items() if k in out and isinstance(v, str)})
+    except (OSError, ValueError):
+        pass
+    return out
+
+
+def save_binds(binds):
+    import json
+    import os
+    p = _binds_file()
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    with open(p, "w", encoding="utf-8") as f:
+        json.dump({"note": "Keyboard keys for the gamepad controls (Keys tab). Key names are what this computer "
+                           "sends for the key.", "binds": binds}, f, indent=2, ensure_ascii=False)
+
+
+def key_label(name):
+    if not name:
+        return "(none)"
+    return {"up arrow": "Up", "down arrow": "Down", "left arrow": "Left", "right arrow": "Right",
+            "enter": "Enter", "backspace": "Backspace", "space": "Space", "left shift": "L Shift",
+            "right shift": "R Shift", "left control": "L Ctrl", "right control": "R Ctrl",
+            "<": "less", ">": "greater"}.get(name, name.upper()
+                                                                                                if len(name) == 1 else name)

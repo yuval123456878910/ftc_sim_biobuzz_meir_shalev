@@ -391,11 +391,17 @@ Click **Report** in the top bar to save it. At the end of a match it is saved au
   Use **Both** to test a two-driver TeleOp alone. Example: in the Meir Shalev Main Controller, WASD drives
   (gamepad 1) and C (right trigger = R2 on gamepad 2) shoots.
 * **P** pause, **Tab** hide the side panels, **F5** reload OpModes after you edit them (no restart needed).
+* **Keys tab** (right column): choose the key for each gamepad control. Click a control, then press the key you
+  want. It records the key exactly as this computer sends it, so it works even on a computer that mixes up the
+  letters. Orange means a key is used twice, or is also a simulator key (like P = pause). **Defaults** puts
+  W/A/S/D back. The keys are saved in `tuning/keys.json` (this PC only). The tab also shows which controls the
+  keyboard is pressing right now.
 * **Keys mixed up on another computer** (W does nothing, A turns, buttons swapped): the simulator reads letter
   keys by their *position*, so they work with a Hebrew layout too. Some computers (some Linux setups, remote
   desktops, virtual machines, Macs) report positions wrongly. The simulator notices this after a couple of key
-  presses and switches to reading the *letter* each key types (keep an English layout on). **F3** switches by
-  hand, and **F4** is a key test that shows what each key press sends.
+  presses and switches to reading the *letter* each key types (keep an English layout on). **F3** (or the button
+  in the Keys tab) switches by hand, and **F4** is a key test that shows what each key press sends. If it still
+  isn't right, set the keys in the **Keys tab**.
 * **Overlays** opens the Overlays tab (each overlay on / off); see [Overlays](#overlays). The **Constants** tab
   changes your Java code's constants; see [Java constants](#java-constants-constants-tab).
 

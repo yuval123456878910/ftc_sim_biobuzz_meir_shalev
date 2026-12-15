@@ -26,7 +26,9 @@ from sim.world import FREE, STAGED, World
 
 from .overlay import COLS, Overlay
 from .const_tab import ConstTab
+from . import keys as keymap
 from .keys import KeyReader
+from .keys_tab import KeysTab
 from .robot_camera import RobotCamera
 from .test_bench import TestBench
 from .camera_ctl import OrbitCamera, ground_point
@@ -39,7 +41,7 @@ DT = 1.0 / 120.0
 TARGET_FPS = 32          # the physics gets what is left of a 1/32 s frame after drawing (slow motion if too little)
 LOOP_EVERY = 2           # OpMode loop runs every 2nd physics step: 60 Hz
 SPEEDS = [0.25, 0.5, 1.0, 2.0, 4.0]
-HELP = ("KEYBOARD = gamepad (Keys: GP1/GP2/Both, F2): W/A/S/D left stick  |  arrows right stick  |  K=A  L=B  J=X  I=Y  |  Q/E bumpers  |"
+HELP = ("KEYBOARD = gamepad (GP1/GP2/Both: F2, change keys: Keys tab): W/A/S/D left stick  |  arrows right stick  |  K=A  L=B  J=X  I=Y  |  Q/E bumpers  |"
         "  Z/C triggers  |  T/G/F/H dpad  |  Enter=start  Backspace=back\n"
         "MOUSE: right-drag rotate camera, middle-drag (or shift+right) pan, wheel zoom  |  left-drag a robot or ball to"
         " move it (wheel = rotate robot)  |  1-5 cameras  |  P pause  |  Tab hide panels  |  F5 reload OpModes"
@@ -130,6 +132,8 @@ class SimApp:
         self.const_tab = ConstTab(self)
         import builtins
         self.key_reader = KeyReader(builtins.base, on_note=lambda t: self.status(t, seconds=12))
+        self.key_binds = keymap.load_binds()      # keyboard key for each gamepad control (Keys tab)
+        self.keys_tab = KeysTab(self)
         self.build_ui()
         self.load_opmodes()
         if self.robot_views[0].model_error:
@@ -266,9 +270,10 @@ class SimApp:
         self.tabbar = Group()
         self.tab_btns = {}
         tx = XR
-        for key, txt, w in (("main", "Score", 0.11), ("overlays", "Overlays", 0.115), ("constants", "Constants", 0.115)):
+        for key, txt, w in (("main", "Score", 0.092), ("overlays", "Overlays", 0.088), ("constants", "Constants", 0.095),
+                            ("keys", "Keys", 0.074)):
             self.tab_btns[key] = button(self.tabbar, txt, tx, 0.455, w - 0.004, 0.034,
-                                        on_click=lambda k=key: self.select_tab(k), text_size=0.7)
+                                        on_click=lambda k=key: self.select_tab(k), text_size=0.64)
             tx += w + 0.002
 
         self.help_text = Text(HELP, parent=camera.ui, position=(0, -0.448), origin=(0, 0), scale=0.62,
@@ -650,6 +655,9 @@ class SimApp:
         want = not hidden and self.side_tab == "constants"
         if want != self.const_tab.visible:
             self.const_tab.show(want)
+        want = not hidden and self.side_tab == "keys"
+        if want != self.keys_tab.visible:
+            self.keys_tab.show(want)
         self._ov_refresh()
 
     SENSOR_KEYS = ("distance", "camera", "tags", "touch")
@@ -878,6 +886,8 @@ class SimApp:
     def on_input(self, key):
         if self.typing():
             return
+        if self.keys_tab.capturing and self.keys_tab.on_key(key):
+            return
         if self.rp and self.rp.get("export"):
             if key == "escape":
                 self._export_end(ok=False)
@@ -1008,17 +1018,17 @@ class SimApp:
         gamepad 2 or both (the "Keys:" button / F2), so one person can test a two-driver TeleOp."""
         hk = held_keys
         kb = self.mode != "editor" and not self.typing()
-        k = (lambda name: hk[name] if kb else 0)
-        keys_axes = {
-            "left_stick_x": k("d") - k("a"), "left_stick_y": k("s") - k("w"),
-            "right_stick_x": k("right arrow") - k("left arrow"), "right_stick_y": k("down arrow") - k("up arrow"),
-            "left_trigger": k("z"), "right_trigger": k("c"),
-        }
-        keys_btn = {
-            "a": k("k"), "b": k("l"), "x": k("j"), "y": k("i"), "left_bumper": k("q"), "right_bumper": k("e"),
-            "dpad_up": k("t"), "dpad_down": k("g"), "dpad_left": k("f"), "dpad_right": k("h"),
-            "start": k("enter"), "back": k("backspace"), "left_stick_button": 0, "right_stick_button": 0,
-        }
+        kb = kb and not self.keys_tab.capturing
+        binds = self.key_binds
+        keys_axes = {f: 0.0 for f in ("left_stick_x", "left_stick_y", "right_stick_x", "right_stick_y",
+                                       "left_trigger", "right_trigger")}
+        keys_btn = {"left_stick_button": 0, "right_stick_button": 0}
+        for ctl, _name, field, val in keymap.CONTROLS:       # keys chosen in the Keys tab
+            down = bool(kb and binds.get(ctl) and hk[binds[ctl]])
+            if field in keys_axes:
+                keys_axes[field] += val if down else 0.0
+            else:
+                keys_btn[field] = keys_btn.get(field, 0) or (1 if down else 0)
         target = self.keys_target
         for gp, prefix, use_keys in ((self.gamepad1, "gamepad", target in ("GP1", "Both")),
                                      (self.gamepad2, "gamepad_1", target in ("GP2", "Both"))):
@@ -1618,6 +1628,7 @@ class SimApp:
     def update_hud(self):
         if getattr(self, "key_test", False):
             self.status(self.key_reader.test_text(), seconds=0.5)
+        self.keys_tab.tick()
         ttl = getattr(self, "_status_ttl", 0)
         if ttl > 0:
             self._status_ttl = ttl - 0.1
