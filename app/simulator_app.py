@@ -26,6 +26,7 @@ from sim.world import FREE, STAGED, World
 
 from .overlay import COLS, Overlay
 from .const_tab import ConstTab
+from .keys import KeyReader
 from .robot_camera import RobotCamera
 from .test_bench import TestBench
 from .camera_ctl import OrbitCamera, ground_point
@@ -41,7 +42,8 @@ SPEEDS = [0.25, 0.5, 1.0, 2.0, 4.0]
 HELP = ("KEYBOARD = gamepad (Keys: GP1/GP2/Both, F2): W/A/S/D left stick  |  arrows right stick  |  K=A  L=B  J=X  I=Y  |  Q/E bumpers  |"
         "  Z/C triggers  |  T/G/F/H dpad  |  Enter=start  Backspace=back\n"
         "MOUSE: right-drag rotate camera, middle-drag (or shift+right) pan, wheel zoom  |  left-drag a robot or ball to"
-        " move it (wheel = rotate robot)  |  1-5 cameras  |  P pause  |  Tab hide panels  |  F5 reload OpModes")
+        " move it (wheel = rotate robot)  |  1-5 cameras  |  P pause  |  Tab hide panels  |  F5 reload OpModes"
+        "  |  keys mixed up? F3 / F4 key test")
 
 
 def set_text(t, txt):
@@ -126,6 +128,8 @@ class SimApp:
         self.bench = TestBench(self)
         self.controller = Controller(self)
         self.const_tab = ConstTab(self)
+        import builtins
+        self.key_reader = KeyReader(builtins.base, on_note=lambda t: self.status(t, seconds=12))
         self.build_ui()
         self.load_opmodes()
         if self.robot_views[0].model_error:
@@ -925,6 +929,12 @@ class SimApp:
             self.load_opmodes()
         elif key == "f2":
             self.keys_cycle.next()
+        elif key == "f3":
+            self.key_reader.toggle()
+        elif key == "f4":
+            self.key_test = not getattr(self, "key_test", False)
+            self.status("Key test on: press keys, the bottom line shows what arrives (F4 again to stop)"
+                        if self.key_test else "Key test off")
         elif key == "n" and self.mode == "match" and self.match.phase == "teleop":
             al = self.robot.alliance
             allowed = 5 if self.match.endgame() else self.match.unlocked[al]
@@ -1606,6 +1616,8 @@ class SimApp:
         return md
 
     def update_hud(self):
+        if getattr(self, "key_test", False):
+            self.status(self.key_reader.test_text(), seconds=0.5)
         ttl = getattr(self, "_status_ttl", 0)
         if ttl > 0:
             self._status_ttl = ttl - 0.1
