@@ -5,7 +5,7 @@ works even where the letters come through mixed up (see app/keys.py). Saved in t
 from ursina import color, window
 
 from . import keys as K
-from .widgets import BTN, BTN_GO, BTN_ON, BTN_STOP, Cycle, Group, button, label, panel
+from .widgets import BTN, BTN_GO, BTN_ON, BTN_STOP, UI_ASPECT, Cycle, Group, button, label, panel
 
 GREY = color.rgb(0.6, 0.62, 0.66)
 
@@ -29,7 +29,7 @@ class KeysTab:
             return
         app = self.app
         g = self.group
-        XR = window.aspect_ratio / 2 - 0.36
+        XR = UI_ASPECT / 2 - 0.36
         panel(g, XR, 0.415, 0.35, 0.78)
         x, y = XR + 0.015, 0.405
         label(g, "KEYS", x, y, 0.95, color.rgb(1, 0.85, 0.3))

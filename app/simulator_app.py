@@ -35,7 +35,8 @@ from .camera_ctl import OrbitCamera, ground_point
 from .editor import Editor
 from .robot_view import RobotView
 from .scene import FieldView, share_camera_position
-from .widgets import BTN, BTN_GO, BTN_ON, BTN_STOP, Cycle, Group, button, label, panel
+from .widgets import (BTN, BTN_GO, BTN_ON, BTN_STOP, UI_ASPECT, Cycle, Group, button, fit_ui, label,
+                      panel, ui_root)
 
 DT = 1.0 / 120.0
 TARGET_FPS = 32          # the physics gets what is left of a 1/32 s frame after drawing (slow motion if too little)
@@ -159,7 +160,7 @@ class SimApp:
 
     # ================================================================== UI
     def build_ui(self):
-        a = window.aspect_ratio
+        a = UI_ASPECT
         X0 = -a / 2 + 0.01
         self.top = Group()
         t = self.top
@@ -217,7 +218,7 @@ class SimApp:
         button(g, "Open", bx + 0.59, by, 0.065, on_click=self.open_replay)
         button(g, "MP4", bx + 0.66, by, 0.065, on_click=self.export_mp4, col=BTN_ON)
         button(g, "Exit replay", bx + 0.73, by, 0.105, on_click=self.toggle_replay, col=BTN_STOP)
-        self.rp_slider = g.add(Slider(0, 1, default=0, dynamic=True, parent=camera.ui, x=bx + 0.02,
+        self.rp_slider = g.add(Slider(0, 1, default=0, dynamic=True, parent=ui_root(), x=bx + 0.02,
                                       y=by - 0.055, scale=(1.62, 0.9)))
         self.rp_slider.knob.text_entity.enabled = False
         self.rp_slider.on_value_changed = self._replay_slider
@@ -294,12 +295,12 @@ class SimApp:
                                         on_click=lambda k=key: self.select_tab(k), text_size=0.64)
             tx += w + 0.002
 
-        self.help_text = Text(HELP, parent=camera.ui, position=(0, -0.448), origin=(0, 0), scale=0.62,
+        self.help_text = Text(HELP, parent=ui_root(), position=(0, -0.448), origin=(0, 0), scale=0.62,
                               color=color.rgb(0.75, 0.75, 0.78))
-        self.status_label = Text("", parent=camera.ui, position=(0, -0.395), origin=(0, 0), scale=0.85,
+        self.status_label = Text("", parent=ui_root(), position=(0, -0.395), origin=(0, 0), scale=0.85,
                                  color=color.rgb(1, 0.9, 0.4))
         # frame rate (bottom right), so a slow computer is easy to spot
-        self.fps_label = Text("", parent=camera.ui, position=(a / 2 - 0.012, -0.482), origin=(0.5, -0.5), scale=0.62,
+        self.fps_label = Text("", parent=ui_root(), position=(a / 2 - 0.012, -0.482), origin=(0.5, -0.5), scale=0.62,
                               color=color.rgb(0.7, 0.72, 0.76))
         self._fps_n, self._fps_t = 0, time_mod.perf_counter()
         self.software_gl = self._check_renderer()
@@ -611,7 +612,7 @@ class SimApp:
     def _build_overlay_menu(self, x=None, y=None):
         """Overlays tab (right column): one switch per overlay."""
         g = self.ov_group = Group()
-        XR = window.aspect_ratio / 2 - 0.36
+        XR = UI_ASPECT / 2 - 0.36
         panel(g, XR, 0.415, 0.35, 0.78)
         x, y = XR + 0.015, 0.405
         label(g, "OVERLAYS", x, y, 0.95, color.rgb(1, 0.85, 0.3))
@@ -624,7 +625,7 @@ class SimApp:
         for key, txt in OV_ITEMS:
             col = OV_SWATCH.get(key)
             if col is not None:
-                g.add(Entity(parent=camera.ui, model="quad", origin=(-0.5, 0.5), position=(x, y - 0.009, 0),
+                g.add(Entity(parent=ui_root(), model="quad", origin=(-0.5, 0.5), position=(x, y - 0.009, 0),
                              scale=(0.012, 0.012), color=COLS[col]))
             self.ov_btns[key] = button(g, txt, x + 0.018, y, 0.302, 0.028,
                                        on_click=lambda k=key: self.set_overlay(k, not self.ov[k]), text_size=0.62)
@@ -1212,6 +1213,7 @@ class SimApp:
         self._direct_prev = held
 
     def frame(self):
+        fit_ui()                  # window resized: scale the buttons and panels with it
         self._focus_guard()
         self._direct_tick()
         over_ui = self.over_ui()
@@ -1328,7 +1330,7 @@ class SimApp:
             return
         self.side_tab = "main"
         g = Group()
-        a = window.aspect_ratio
+        a = UI_ASPECT
         XR = a / 2 - 0.36
         panel(g, XR, 0.415, 0.35, 0.78)
         x, y = XR + 0.015, 0.405

@@ -1,11 +1,34 @@
 """Tiny UI toolkit on top of Ursina buttons/text (all positions in camera.ui units, y up)."""
-from ursina import Button, Entity, Text, camera, color, destroy, held_keys
+from ursina import Button, Entity, Text, camera, color, destroy, held_keys, window
 
 BTN = color.rgb(0.2, 0.22, 0.27)
 BTN_ON = color.rgb(0.15, 0.45, 0.75)
 BTN_GO = color.rgb(0.15, 0.55, 0.25)
 BTN_STOP = color.rgb(0.65, 0.18, 0.18)
 PANEL = color.rgba(0.05, 0.06, 0.08, 0.78)
+
+# The whole interface is laid out for this screen shape (the window opens at 1600 x 900): x runs from
+# -UI_ASPECT / 2 to +UI_ASPECT / 2, y from -0.5 to 0.5. fit_ui() scales it to the window, so buttons, text
+# and panels grow and shrink together and never overlap or leave the window.
+UI_ASPECT = 16 / 9
+_root = None
+
+
+def ui_root():
+    """Parent of every simulator button, label and panel (instead of camera.ui)."""
+    global _root
+    if _root is None:
+        _root = Entity(parent=camera.ui, name="sim_ui", eternal=True)
+    return _root
+
+
+def fit_ui():
+    """Scale the interface to fit the window (call every frame; does nothing when the window kept its shape)."""
+    r = ui_root()
+    s = min(1.0, window.aspect_ratio / UI_ASPECT)   # wider than 16:9: full height; narrower: full width
+    if r.scale_x != s:
+        r.scale = (s, s, 1)
+    r.x = r.y = 0     # Ursina shifts the x of the things on camera.ui when the window changes shape
 
 
 class Group:
@@ -30,13 +53,13 @@ class Group:
 
 def panel(group, x, y, w, h):
     """Dark background rectangle, top-left at (x, y). Absorbs clicks."""
-    return group.add(Entity(parent=camera.ui, model="quad", origin=(-0.5, 0.5), position=(x, y, 1), scale=(w, h),
+    return group.add(Entity(parent=ui_root(), model="quad", origin=(-0.5, 0.5), position=(x, y, 1), scale=(w, h),
                             color=PANEL, collider="box"))
 
 
 def button(group, text, x, y, w=0.11, h=0.032, on_click=None, col=BTN, text_size=0.72, tooltip=None):
     """Button by its top-left corner."""
-    b = Button(text=text, parent=camera.ui, position=(x + w / 2, y - h / 2, 0), scale=(w, h), color=col,
+    b = Button(text=text, parent=ui_root(), position=(x + w / 2, y - h / 2, 0), scale=(w, h), color=col,
                text_size=text_size, radius=0.15)
     if on_click:
         b.on_click = on_click
@@ -44,7 +67,7 @@ def button(group, text, x, y, w=0.11, h=0.032, on_click=None, col=BTN, text_size
 
 
 def label(group, text, x, y, size=0.75, col=color.white, **kw):
-    return group.add(Text(text=text, parent=camera.ui, position=(x, y, 0), origin=(-0.5, 0.5), scale=size,
+    return group.add(Text(text=text, parent=ui_root(), position=(x, y, 0), origin=(-0.5, 0.5), scale=size,
                           color=col, **kw))
 
 

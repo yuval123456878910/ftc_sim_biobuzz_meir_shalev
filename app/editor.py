@@ -14,7 +14,7 @@ from sim.robot import (CAMERA_MODELS, COMPONENT_DEFAULTS, COMPONENT_TYPES, DEVIC
 from . import dialogs
 from .camera_ctl import mouse_ray
 from .model_loader import SUPPORTED
-from .widgets import BTN, BTN_GO, BTN_ON, BTN_STOP, Cycle, Group, NumberRow, button, label, panel, text_input
+from .widgets import BTN, BTN_GO, BTN_ON, BTN_STOP, Cycle, Group, NumberRow, UI_ASPECT, button, label, panel, text_input
 
 NUM_PARAMS = {  # key: (caption, step, fmt)
     "fov": ("FOV (deg)", 1, "{:.1f}"), "focus_in": ("Focus (in, 0 = sharp)", 6, "{:.0f}"), "range": ("Range (in)", 6, "{:.0f}"), "max_range": ("Max range (in)", 6, "{:.0f}"),
@@ -123,7 +123,7 @@ class Editor:
     def build(self):
         self.group.clear()
         g = self.group
-        a = window.aspect_ratio
+        a = UI_ASPECT
         X0 = -a / 2 + 0.01
         cfg = self.cfg
         # ---------------- left: robot

@@ -21,7 +21,7 @@ from sim.world import FREE, GONE
 
 from . import dialogs
 from .scene import tag_entity
-from .widgets import BTN, BTN_GO, BTN_ON, BTN_STOP, Cycle, Group, button, label, panel
+from .widgets import BTN, BTN_GO, BTN_ON, BTN_STOP, UI_ASPECT, Cycle, Group, button, label, panel, ui_root
 
 TABS = (("motors", "Motors"), ("buttons", "Buttons"), ("intake", "Intake"), ("camera", "Camera"))
 WHEELS = (("front_left", "front left"), ("front_right", "front right"), ("back_left", "back left"),
@@ -95,7 +95,7 @@ class TestBench:
         self.dyn = {}
         self._tex_entity = None
         g = self.group
-        a = window.aspect_ratio
+        a = UI_ASPECT
         XR = a / 2 - 0.36
         panel(g, XR, 0.415, 0.35, 0.78)
         x, y = XR + 0.015, 0.405
@@ -215,7 +215,7 @@ class TestBench:
         else:
             self._tex = PandaTexture("bench camera")
             self._tex.setup2dTexture(640, 480, PandaTexture.T_unsigned_byte, PandaTexture.F_rgb)
-            self._tex_entity = g.add(Entity(parent=camera.ui, model="quad", texture=Texture(self._tex),
+            self._tex_entity = g.add(Entity(parent=ui_root(), model="quad", texture=Texture(self._tex),
                                             origin=(-0.5, 0.5), position=(x, y, 0), scale=(w, h)))
             self.app.robot_cam.want_preview = self.cam_name
             y -= h + 0.008
