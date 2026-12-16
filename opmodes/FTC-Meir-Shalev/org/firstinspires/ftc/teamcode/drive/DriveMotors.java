@@ -39,7 +39,7 @@ public class DriveMotors {
       RevHubOrientationOnRobot.LogoFacingDirection.UP,
       RevHubOrientationOnRobot.UsbFacingDirection.FORWARD);
   /** Start in field-centric mode? (Main Controller: Y / triangle switches it in the match.) */
-  public static final boolean FIELD_CENTRIC = false;
+  public static final boolean FIELD_CENTRIC = true;
   /** Strafing slower than driving forward (normal for mecanum)? Try 1.1. */
   public static final double STRAFE_BOOST = 1.0;
   // ----------------------------------------------------------------------------
