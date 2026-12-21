@@ -47,7 +47,7 @@
       "max_rpm": 6000.0,
       "ticks_per_rev": 28.0
     },
-    "backRight": {
+    "backLeft": {
       "reversed": true
     }
   },
@@ -153,7 +153,7 @@
         11.0
       ],
       "yaw": 180.0,
-      "pitch": 22.0,
+      "pitch": 30.0,
       "fov": 60.8,
       "range": 144.0,
       "model": "goBILDA global 100fps",
