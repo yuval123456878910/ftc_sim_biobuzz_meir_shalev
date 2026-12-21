@@ -35,18 +35,45 @@ from .camera_ctl import OrbitCamera, ground_point
 from .editor import Editor
 from .robot_view import RobotView
 from .scene import FieldView, share_camera_position
-from .widgets import (BTN, BTN_GO, BTN_ON, BTN_STOP, UI_ASPECT, Cycle, Group, button, fit_ui, label,
-                      panel, ui_root)
+from .widgets import (BTN, BTN_GO, BTN_ON, BTN_STOP, UI_ASPECT, Choice, Cycle, Group, MenuBar, Stub, button,
+                      fit_ui, label, panel, tick_tooltips, ui_root)
 
 DT = 1.0 / 120.0
 TARGET_FPS = 32          # the physics gets what is left of a 1/32 s frame after drawing (slow motion if too little)
 LOOP_EVERY = 2           # OpMode loop runs every 2nd physics step: 60 Hz
 SPEEDS = [0.25, 0.5, 1.0, 2.0, 4.0]
-HELP = ("KEYBOARD = gamepad (GP1/GP2/Both: F2, change keys: Keys tab): W/A/S/D left stick  |  arrows right stick  |  K=A  L=B  J=X  I=Y  |  Q/E bumpers  |"
-        "  Z/C triggers  |  T/G/F/H dpad  |  Enter=start  Backspace=back\n"
-        "MOUSE: right-drag rotate camera, middle-drag (or shift+right) pan, wheel zoom  |  left-drag a robot or ball to"
-        " move it (wheel = rotate robot)  |  1-5 cameras  |  P pause  |  Tab hide panels  |  F5 reload OpModes"
-        "  |  keys mixed up? F3 / F4 key test")
+# one short line at the bottom; everything else is in the Help panel (F1)
+HELP = ("F1 = help   |   hold Ctrl over a button = what it does   |   W/A/S/D drive   |   arrows turn   |   "
+        "P pause   |   Tab hide panels   |   right-drag turn the view, wheel zoom")
+
+# Help panel (F1), one block per topic: (title, lines)
+HELP_SECTIONS = [
+    ("RUN YOUR CODE", [
+        "1. Left panel: click the OpMode name to pick one (Autonomous or TeleOp).",
+        "2. Press INIT, then START. STOP ends it.",
+        "3. Changed your code? Press Reload (F5). New files: Upload files / folder.",
+        "Messages from your code show under TELEMETRY.",
+    ]),
+    ("DRIVE WITH THE KEYBOARD (it acts as a gamepad)", [
+        "W / A / S / D  = left stick (drive)        arrows = right stick (turn)",
+        "K = A    L = B    J = X    I = Y           Q / E = bumpers    Z / C = triggers",
+        "T / G / F / H = dpad                         Enter = start    Backspace = back",
+        "Keys: GP1 / GP2 / Both (top bar, or F2) = which gamepad the keyboard is.",
+        "Change any key in the Keys tab (right side).",
+    ]),
+    ("MOUSE", [
+        "Right-drag = turn the view     middle-drag (or Shift + right-drag) = move it     wheel = zoom",
+        "Left-drag a robot or ball = move it     wheel while dragging a robot = rotate it",
+    ]),
+    ("SHORTCUTS", [
+        "1-5 = camera views     P = pause     Tab = hide the panels     F5 = reload OpModes",
+        "N = enter NECTAR (match, human player on 'N key')     F1 = this help",
+        "Keys act strange? F3 switches how keys are read, F4 shows what arrives.",
+    ]),
+]
+INIT_TIP = "Load the OpMode and run its init part (like pressing INIT on the Driver Station)."
+START_TIP = "Start the OpMode after INIT (the play button on the Driver Station)."
+STOP_TIP = "Stop the running OpMode."
 
 
 def set_text(t, txt):
@@ -166,39 +193,21 @@ class SimApp:
         t = self.top
         y = 0.495
         x = X0
+        # Menu bar (like a desktop program): every mode, window and setting is in one of these menus. Hold Ctrl
+        # over any entry or button to see what it does. The right end of the bar shows the current settings.
         self.mode_btns = {}
-        for m, txt, w in (("sandbox", "Sandbox", 0.09), ("match", "Match", 0.075), ("editor", "Robot Editor", 0.12),
-                          ("test", "Test bench", 0.105)):
-            self.mode_btns[m] = button(t, txt, x, y, w, on_click=lambda m=m: self.set_mode(m))
-            x += w + 0.005
-        x += 0.02
-        button(t, "Reset Field", x, y, 0.11, on_click=self.reset_field)
-        x += 0.115
-        self.pause_btn = button(t, "Pause (P)", x, y, 0.1, on_click=self.toggle_pause)
-        x += 0.105
-        self.speed_cycle = Cycle(t, x, y, 0.1, [f"{s:g}x" for s in SPEEDS], "1x", self.set_speed, prefix="Speed ")
-        x += 0.105
-        self.sensor_btn = button(t, "Overlays", x, y, 0.11, on_click=self.toggle_overlay_menu)
-        self._build_overlay_menu(x, y - 0.035)
-        x += 0.115
-        self.cam_cycle = Cycle(t, x, y, 0.14, ["audience", "top", "red", "blue", "follow"], "audience",
-                               self.set_camera, prefix="Cam: ")
-        x += 0.145
-        self.alliance_cycle = Cycle(t, x, y, 0.12, ["red", "blue"], self.robot.alliance, self.set_alliance,
-                                    prefix="Robot: ")
-        x += 0.125
-        button(t, "Reset robot", x, y, 0.115, on_click=self.reset_robot)
-        x += 0.12
-        button(t, "+ Dummy", x, y, 0.09, on_click=self.add_dummy)
-        x += 0.095
-        self.keys_cycle = Cycle(t, x, y, 0.12, ["GP1", "GP2", "Both"], self.keys_target, self.set_keys_target,
-                                prefix="Keys: ")
-        x += 0.125
-        button(t, "Report", x, y, 0.08, on_click=self.save_report, col=BTN_ON)
-        x += 0.085
-        self.replay_btn = button(t, "Replay", x, y, 0.08, on_click=self.toggle_replay)
-        x += 0.085
-        self.tuner_btn = button(t, "Shot tuner", x, y, 0.1, on_click=self.toggle_tuner)
+        self.pause_btn, self.replay_btn, self.tuner_btn, self.help_btn = Stub(), Stub(), Stub(), Stub()
+        self.speed_cycle = Choice([f"{s:g}x" for s in SPEEDS], "1x", self.set_speed)
+        self.cam_cycle = Choice(["audience", "top", "red", "blue", "follow"], "audience", self.set_camera)
+        self.alliance_cycle = Choice(["red", "blue"], self.robot.alliance, self.set_alliance)
+        self.keys_cycle = Choice(["GP1", "GP2", "Both"], self.keys_target, self.set_keys_target)
+        self.menubar = MenuBar(t, X0, y, [
+            ("File", self._menu_file), ("Mode", self._menu_mode), ("Simulation", self._menu_sim),
+            ("View", self._menu_view), ("Window", self._menu_window), ("Controls", self._menu_controls),
+            ("Help", self._menu_help)], width=a - 0.02)
+        self.menu_status = label(t, "", a / 2 - 0.015, y - 0.006, 0.62, color.rgb(0.7, 0.75, 0.82))
+        self.menu_status.origin = (0.5, 0.5)
+        self._build_overlay_menu()
 
         # ---------------- replay bar (bottom middle)
         self.replay_bar = Group()
@@ -230,35 +239,54 @@ class SimApp:
         panel(g, X0, 0.455, 0.42, 0.82)
         x, y = X0 + 0.015, 0.445
         label(g, "OPMODES", x, y, 1.0, color.rgb(1, 0.85, 0.3))
-        button(g, "Reload (F5)", x + 0.27, y + 0.004, 0.11, on_click=self.load_opmodes)
+        button(g, "Reload (F5)", x + 0.27, y + 0.004, 0.11, on_click=self.load_opmodes,
+               tooltip="Compile and load the OpModes again after you changed the code.")
         y -= 0.038
-        button(g, "Upload files...", x, y, 0.19, 0.03, on_click=self.upload_code, col=BTN_ON, text_size=0.66)
-        button(g, "Upload folder...", x + 0.2, y, 0.19, 0.03, on_click=self.upload_folder, col=BTN_ON, text_size=0.66)
-        y -= 0.04
+        button(g, "Upload files...", x, y, 0.19, 0.03, on_click=self.upload_code, col=BTN_ON, text_size=0.66,
+               tooltip="Add .java or .py OpMode files to the simulator.")
+        button(g, "Upload folder...", x + 0.2, y, 0.19, 0.03, on_click=self.upload_folder, col=BTN_ON, text_size=0.66,
+               tooltip="Add your team's whole code folder (e.g. TeamCode). It is copied again each time you reload.")
+        y -= 0.036
+        label(g, "Pick an OpMode, press INIT, then START.", x, y, 0.62, color.rgb(0.65, 0.85, 1))
+        y -= 0.028
         label(g, "Autonomous", x, y, 0.7, color.rgb(0.8, 0.8, 0.8))
         y -= 0.025
-        self.auto_cycle = Cycle(g, x, y, 0.39, [], None, lambda v: None)
+        self.auto_cycle = Cycle(g, x, y, 0.39, [], None, lambda v: None,
+                                tooltip="Click to pick the next autonomous OpMode.")
         y -= 0.037
-        self.auto_btns = [button(g, "INIT", x, y, 0.12, on_click=lambda: self.init_opmode("auto")),
-                          button(g, "START", x + 0.135, y, 0.12, on_click=self.start_opmode, col=BTN_GO),
-                          button(g, "STOP", x + 0.27, y, 0.12, on_click=self.stop_opmode, col=BTN_STOP)]
+        self.auto_btns = [button(g, "INIT", x, y, 0.12, on_click=lambda: self.init_opmode("auto"), tooltip=INIT_TIP),
+                          button(g, "START", x + 0.135, y, 0.12, on_click=self.start_opmode, col=BTN_GO,
+                                 tooltip=START_TIP),
+                          button(g, "STOP", x + 0.27, y, 0.12, on_click=self.stop_opmode, col=BTN_STOP,
+                                 tooltip=STOP_TIP)]
         y -= 0.045
         label(g, "TeleOp", x, y, 0.7, color.rgb(0.8, 0.8, 0.8))
         y -= 0.025
-        self.tele_cycle = Cycle(g, x, y, 0.39, [], None, lambda v: None)
+        self.tele_cycle = Cycle(g, x, y, 0.39, [], None, lambda v: None,
+                                tooltip="Click to pick the next TeleOp (driver-controlled) OpMode.")
         y -= 0.037
-        self.tele_btns = [button(g, "INIT", x, y, 0.12, on_click=lambda: self.init_opmode("teleop")),
-                          button(g, "START", x + 0.135, y, 0.12, on_click=self.start_opmode, col=BTN_GO),
-                          button(g, "STOP", x + 0.27, y, 0.12, on_click=self.stop_opmode, col=BTN_STOP)]
+        self.tele_btns = [button(g, "INIT", x, y, 0.12, on_click=lambda: self.init_opmode("teleop"), tooltip=INIT_TIP),
+                          button(g, "START", x + 0.135, y, 0.12, on_click=self.start_opmode, col=BTN_GO,
+                                 tooltip=START_TIP),
+                          button(g, "STOP", x + 0.27, y, 0.12, on_click=self.stop_opmode, col=BTN_STOP,
+                                 tooltip=STOP_TIP)]
         y -= 0.045
         self.match_y = y
-        self.match_btns = [button(g, "START MATCH", x, y, 0.19, 0.04, on_click=self.start_match, col=BTN_GO, text_size=0.85),
-                           button(g, "ABORT", x + 0.2, y, 0.09, 0.04, on_click=self.abort_match, col=BTN_STOP),
-                           button(g, "HP: auto", x + 0.295, y, 0.095, 0.04, on_click=self.toggle_hp)]
+        self.match_btns = [button(g, "START MATCH", x, y, 0.19, 0.04, on_click=self.start_match, col=BTN_GO,
+                                  text_size=0.85, tooltip="Start a full match: the autonomous above, then the TeleOp."),
+                           button(g, "ABORT", x + 0.2, y, 0.09, 0.04, on_click=self.abort_match, col=BTN_STOP,
+                                  tooltip="Stop the match now."),
+                           button(g, "Human: auto", x + 0.295, y, 0.095, 0.04, on_click=self.toggle_hp,
+                                  text_size=0.62,
+                                  tooltip="Human player. auto: the simulator enters the NECTAR for you. "
+                                          "N key: you press N to enter it.")]
         self.hp_btn = self.match_btns[2]
         y -= 0.047
-        self.start_btn = button(g, "Start: random", x, y, 0.19, 0.036, on_click=self.toggle_random_start)
-        button(g, "New random start", x + 0.2, y, 0.19, 0.036, on_click=self.shuffle_start)
+        self.start_btn = button(g, "Start spot: random", x, y, 0.19, 0.036, on_click=self.toggle_random_start,
+                                tooltip="Where START MATCH puts the robots: a random spot on their wall, "
+                                        "or each robot's normal start. Click to switch.")
+        button(g, "New start spot", x + 0.2, y, 0.19, 0.036, on_click=self.shuffle_start,
+               tooltip="Move the robots to a new random start spot now, to try your autonomous from there.")
         y -= 0.05
         self.runner_text = label(g, "", x, y, 0.72, color.rgb(0.6, 1, 0.6))
         y -= 0.035
@@ -285,15 +313,11 @@ class SimApp:
         y -= 0.03
         self.events_text = label(g, "", x, y, 0.6, color.rgb(0.85, 0.85, 0.85))
 
-        # ---------------- right column tabs
+        # ---------------- right column: Window menu picks the panel; this button goes back to the score
         self.tabbar = Group()
         self.tab_btns = {}
-        tx = XR
-        for key, txt, w in (("main", "Score", 0.092), ("overlays", "Overlays", 0.088), ("constants", "Constants", 0.095),
-                            ("keys", "Keys", 0.074)):
-            self.tab_btns[key] = button(self.tabbar, txt, tx, 0.455, w - 0.004, 0.034,
-                                        on_click=lambda k=key: self.select_tab(k), text_size=0.64)
-            tx += w + 0.002
+        self.back_btn = button(self.tabbar, "< Score", XR, 0.455, 0.12, 0.034, on_click=lambda: self.select_tab("main"),
+                               text_size=0.64, tooltip="Back to the score panel (Window menu has all panels).")
 
         self.help_text = Text(HELP, parent=ui_root(), position=(0, -0.448), origin=(0, 0), scale=0.62,
                               color=color.rgb(0.75, 0.75, 0.78))
@@ -565,7 +589,7 @@ class SimApp:
 
     def toggle_random_start(self):
         self.match.random_start = not self.match.random_start
-        self.start_btn.text = "Start: random" if self.match.random_start else "Start: fixed"
+        self.start_btn.text = "Start spot: random" if self.match.random_start else "Start spot: fixed"
         self.status("START MATCH puts the robots at a random spot on a wall of their side, facing the middle"
                     if self.match.random_start else "START MATCH uses each robot's normal start position")
 
@@ -583,7 +607,7 @@ class SimApp:
 
     def toggle_hp(self):
         self.match.auto_human_player = not self.match.auto_human_player
-        self.hp_btn.text = "HP: auto" if self.match.auto_human_player else "HP: N key"
+        self.hp_btn.text = "Human: auto" if self.match.auto_human_player else "Human: N key"
 
     # ================================================================== top bar actions
     def reset_field(self):
@@ -648,7 +672,6 @@ class SimApp:
             on = self.ov[k]
             b.color = BTN_ON if on else BTN
             b.text = ("on    " if on else "off   ") + dict(OV_ITEMS)[k]
-        self.sensor_btn.color = BTN_ON if self._overlays_on() or self.side_tab == "overlays" else BTN
 
     def toggle_overlay_menu(self):
         self.select_tab("main" if self.side_tab == "overlays" else "overlays")
@@ -665,11 +688,9 @@ class SimApp:
         """Right column: the tab bar, then the chosen tab (score / test bench / shot tuner, overlays, constants)."""
         hidden = getattr(self, "panels_hidden", False) or self.mode == "editor"
         main = self.side_tab == "main"
-        self.tabbar.show(not hidden)
+        self.tabbar.show(not hidden and not main)
         first = "Shot tuner" if self.tuner else ("Test bench" if self.mode == "test" else "Score")
-        self.tab_btns["main"].text = first
-        for k, b in self.tab_btns.items():
-            b.color = BTN_ON if k == self.side_tab else BTN
+        self.back_btn.text = "< " + first
         self.right.show(not hidden and main and not self.tuner and self.mode != "test")
         if self.mode == "test":
             self.bench.group.show(not hidden and main)
@@ -897,6 +918,148 @@ class SimApp:
         e = mouse.hovered_entity
         return e is not None and e.has_ancestor(camera.ui)
 
+    # ---------------- menu bar contents (built each time a menu opens, so the check marks are current)
+    @staticmethod
+    def _item(text, action, check=None, key="", tip="", enabled=True):
+        return dict(text=text, action=action, check=check, key=key, tip=tip, enabled=enabled)
+
+    def _menu_file(self):
+        I = self._item
+        return [
+            I("Upload code files...", self.upload_code, tip="Add .java or .py OpMode files to the simulator."),
+            I("Upload code folder...", self.upload_folder,
+              tip="Add your team's whole code folder (e.g. TeamCode). It is copied again each time you reload."),
+            I("Reload OpModes", self.load_opmodes, key="F5",
+              tip="Compile and load the OpModes again after you changed the code."),
+            None,
+            I("Save report", self.save_report,
+              tip="Save a summary of this run (shots, points, bumps, errors) to the reports folder."),
+            I("Open replay file...", self.open_replay, tip="Watch a run you saved before."),
+        ]
+
+    def _menu_mode(self):
+        I = self._item
+        tips = {"sandbox": "Free practice: run any OpMode, move robots and balls with the mouse.",
+                "match": "A full timed match: autonomous, then TeleOp, with scoring and a referee.",
+                "editor": "Change the robot: size, motors, sensors, camera, 3D model.",
+                "test": "Robot on a box, wheels in the air: check each motor and sensor."}
+        names = {"sandbox": "Sandbox", "match": "Match", "editor": "Robot Editor", "test": "Test bench"}
+        return [I(names[m], lambda m=m: self.set_mode(m), check=self.mode == m, tip=tips[m]) for m in names]
+
+    def _menu_sim(self):
+        I = self._item
+        out = [I("Paused", self.toggle_pause, check=self.paused, key="P",
+                 tip="Freeze the simulation. Again to continue."), None]
+        for v in self.speed_cycle.options:
+            out.append(I(f"Speed {v}", lambda v=v: self.speed_cycle.pick(v), check=self.speed_cycle.value == v,
+                         tip="How fast the simulation runs compared to real time."))
+        out += [None,
+                I("Reset field", self.reset_field, tip="Put all balls and field pieces back where a match starts."),
+                I("Reset robot", self.reset_robot, tip="Put your robot back on its start spot."),
+                I("Add a dummy robot", self.add_dummy,
+                  tip="Add a robot that just stands there: practice driving around or pushing other robots."),
+                None]
+        for v in ("red", "blue"):
+            out.append(I(f"My robot is {v}", lambda v=v: self.alliance_cycle.pick(v),
+                         check=self.robot.alliance == v, tip="Which alliance your robot plays for."))
+        return out
+
+    def _menu_view(self):
+        I = self._item
+        names = {"audience": "Audience", "top": "Top down", "red": "Red driver", "blue": "Blue driver",
+                 "follow": "Follow the robot"}
+        out = [I(f"Camera: {names[v]}", lambda v=v: self.cam_cycle.pick(v), check=self.cam_cycle.value == v,
+                 key=str(k + 1), tip="Where you look from. Right-drag turns the view, wheel zooms, middle-drag moves it.")
+               for k, v in enumerate(self.cam_cycle.options)]
+        out += [None, I("Hide the panels", self.toggle_panels, check=getattr(self, "panels_hidden", False), key="Tab",
+                        tip="Hide the side panels to see the whole field (also for a clean video).")]
+        return out
+
+    def _menu_window(self):
+        I = self._item
+        first = "Shot tuner" if self.tuner else ("Test bench" if self.mode == "test" else "Score")
+        return [
+            I(first, lambda: self.select_tab("main"), check=self.side_tab == "main",
+              tip="Right side: match clock, points of both alliances, and what just happened."),
+            I("Overlays", lambda: self.select_tab("overlays"), check=self.side_tab == "overlays",
+              tip="Draw extra things on the field: sensor beams, camera view, paths, wheel forces, predicted shots."),
+            I("Constants", lambda: self.select_tab("constants"), check=self.side_tab == "constants",
+              enabled=self.mode != "editor",
+              tip="Try other values for the numbers in your Java code without editing it (your files stay the same)."),
+            I("Key settings", lambda: self.select_tab("keys"), check=self.side_tab == "keys",
+              tip="Choose which keyboard key does which gamepad button."),
+            None,
+            I("Replay", self.toggle_replay, check=self.rp is not None,
+              tip="Watch the last run again, frame by frame, or save it as a video (MP4)."),
+            I("Shot tuner", self.toggle_tuner, check=self.tuner is not None,
+              tip="Find the flywheel speed and angle that score from where the robot is."),
+        ]
+
+    def _menu_controls(self):
+        I = self._item
+        who = {"GP1": "gamepad 1 (driver)", "GP2": "gamepad 2 (operator)", "Both": "both gamepads"}
+        out = [I(f"Keyboard is {who[v]}", lambda v=v: self.keys_cycle.pick(v), check=self.keys_target == v,
+                 key="F2" if v == "GP1" else "",
+                 tip="Which gamepad the keyboard acts as. F2 switches. USB controllers are gamepad 1 and 2.")
+               for v in self.keys_cycle.options]
+        out += [None,
+                I("Key settings...", lambda: self.select_tab("keys"),
+                  tip="Choose which keyboard key does which gamepad button."),
+                I("Key test", self._toggle_key_test, check=getattr(self, "key_test", False), key="F4",
+                  tip="Shows each key the simulator receives, at the bottom. For keys that act strange.")]
+        return out
+
+    def _menu_help(self):
+        I = self._item
+        return [I("Help: all keys and mouse controls", self.toggle_help, check=getattr(self, "help_open", False),
+                  key="F1", tip="How to run your code, and every key and mouse control."),
+                None,
+                I("Hold Ctrl over anything to see what it does", lambda: None, enabled=False)]
+
+    def _toggle_key_test(self):
+        self.key_test = not getattr(self, "key_test", False)
+        self.status("Key test on: press keys, the bottom line shows what arrives (F4 again to stop)"
+                    if self.key_test else "Key test off")
+
+    def _menu_status_text(self):
+        names = {"sandbox": "Sandbox", "match": "Match", "editor": "Robot Editor", "test": "Test bench"}
+        bits = [names.get(self.mode, self.mode)]
+        if self.paused:
+            bits.append("PAUSED")
+        bits += [f"Speed {self.speed_cycle.value}", f"Camera: {self.cam_cycle.value}",
+                 f"Robot: {self.robot.alliance}", f"Keyboard: {self.keys_target}"]
+        return "   |   ".join(bits)
+
+    def _build_help(self):
+        """Help panel (F1): the keys and mouse controls, grouped by topic."""
+        g = self.help_group = Group()
+        w, h = 1.12, 0.74
+        x0, y0 = -w / 2, 0.39
+        panel(g, x0, y0, w, h).color = color.rgba(0.05, 0.06, 0.08, 0.98)   # solid: the side panels stay hidden
+        x, y = x0 + 0.025, y0 - 0.02
+        label(g, "HELP", x, y, 1.1, color.rgb(1, 0.85, 0.3))
+        button(g, "Close (F1)", x0 + w - 0.125, y0 - 0.015, 0.105, on_click=self.toggle_help, col=BTN_STOP)
+        y -= 0.06
+        for title, lines in HELP_SECTIONS:
+            label(g, title, x, y, 0.78, color.rgb(0.65, 0.85, 1))
+            y -= 0.03
+            for ln in lines:
+                label(g, ln, x + 0.015, y, 0.68, color.rgb(0.9, 0.92, 0.95))
+                y -= 0.026
+            y -= 0.018
+        label(g, "Hold Ctrl with the mouse over any button or menu entry to see what it does. "
+                 "Everything else is in the menus at the top.", x, y, 0.68, color.rgb(1, 0.9, 0.5))
+        for e in g.items:
+            e.z -= 10                         # in front of the side panels
+        g.show(False)
+
+    def toggle_help(self):
+        if getattr(self, "help_group", None) is None:
+            self._build_help()
+        self.help_open = not getattr(self, "help_open", False)
+        self.help_group.show(self.help_open)
+        self.help_btn.color = BTN_STOP if self.help_open else BTN_ON
+
     def toggle_panels(self):
         """Tab: hide / show the side panels (also for a clean replay or MP4)."""
         self.panels_hidden = not getattr(self, "panels_hidden", False)
@@ -943,6 +1106,13 @@ class SimApp:
                 self.cam_cycle.set_options(self.cam_cycle.options, v)
                 self.set_camera(v)
             return
+        if self.menubar.is_open:
+            if key == "escape":
+                self.menubar.close()
+                return
+            if key == "left mouse down" and not self.menubar.owns(mouse.hovered_entity):
+                self.menubar.close()
+                return                       # a click next to an open menu only closes it
         if self.mode == "editor":
             self.editor.input(key)
         if key in ("scroll up", "scroll down"):
@@ -966,6 +1136,8 @@ class SimApp:
             self.toggle_pause()
         elif key == "tab" and self.mode != "editor":
             self.toggle_panels()
+        elif key == "f1":
+            self.toggle_help()
         elif key == "f5":
             self.load_opmodes()
         elif key == "f2":
@@ -975,9 +1147,7 @@ class SimApp:
             self.set_reader(keymap.READERS[(i + 1) % len(keymap.READERS)])
             self.keys_tab.build()
         elif key == "f4":
-            self.key_test = not getattr(self, "key_test", False)
-            self.status("Key test on: press keys, the bottom line shows what arrives (F4 again to stop)"
-                        if self.key_test else "Key test off")
+            self._toggle_key_test()
         elif key == "n" and self.mode == "match" and self.match.phase == "teleop":
             al = self.robot.alliance
             allowed = 5 if self.match.endgame() else self.match.unlocked[al]
@@ -1214,6 +1384,9 @@ class SimApp:
 
     def frame(self):
         fit_ui()                  # window resized: scale the buttons and panels with it
+        tick_tooltips()           # Ctrl held over a control: show what it does
+        self.menubar.tick()
+        set_text(self.menu_status, self._menu_status_text())
         self._focus_guard()
         self._direct_tick()
         over_ui = self.over_ui()

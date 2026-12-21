@@ -171,7 +171,7 @@ DEFAULT_BINDS = {"ls_up": "w", "ls_down": "s", "ls_left": "a", "ls_right": "d",
                  "start": "enter", "back": "backspace"}
 # keys the simulator itself uses (binding them to a control does both)
 APP_KEYS = {"1": "camera 1", "2": "camera 2", "3": "camera 3", "4": "camera 4", "5": "camera 5", "p": "pause",
-            "tab": "hide panels", "n": "enter NECTAR", "f2": "keyboard gamepad", "f3": "key reading",
+            "tab": "hide panels", "f1": "help", "n": "enter NECTAR", "f2": "keyboard gamepad", "f3": "key reading",
             "f4": "key test", "f5": "reload", "escape": "cancel", "space": "replay play"}
 
 
