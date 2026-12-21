@@ -585,6 +585,13 @@ class AprilTagMetadata:
         self.tagsize = 3.25
 
 
+class Point:
+    """A picture position in pixels (OpenCV's Point: .x right, .y down)."""
+
+    def __init__(self, x, y):
+        self.x, self.y = float(x), float(y)
+
+
 class AprilTagDetection:
     def __init__(self, tid, ftc_pose):
         self.id = tid
@@ -593,6 +600,7 @@ class AprilTagDetection:
         self.robotPose = None
         self.decisionMargin = 50.0
         self.hamming = 0
+        self.center = None              # where the tag's middle is in the picture (pixels, 640x480), like the SDK
 
 
 CAM_W, CAM_H = 640, 480          # VisionPortal's usual stream size: sets how many pixels a blur covers
@@ -938,6 +946,8 @@ class AprilTagProcessor:
             d = AprilTagDetection(v["id"], AprilTagPoseFtc(v["cx"], v["cy"], v["cz"], v["tag_yaw"], 0.0, 0.0,
                                                            v["dist"], v["bearing"], v["elev"]))
             d.decisionMargin = max(5.0, 50.0 - 6.0 * v.get("blur_px", 0.0))
+            fx, lcx, lcy = lens(c)                       # the real lens: where the tag lands in the picture
+            d.center = Point(lcx + fx * v["cx"] / v["cy"], lcy - fx * v["cz"] / v["cy"])
             d.robotPose = robot_pose_from_tag(world, robot, c, fr.get("pose"), v)     # (x, y, heading rad) or None
             out.append(d)
         return out

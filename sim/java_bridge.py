@@ -508,8 +508,10 @@ class JavaOpModeRunner:
             p = det.ftcPose
             rp = det.robotPose
             est = [repr(float(v)) for v in rp] if rp is not None else ["nan", "nan", "nan"]
+            px = [repr(float(det.center.x)), repr(float(det.center.y))] if det.center is not None else ["nan", "nan"]
             recs.append(" ".join([str(det.id)] + [repr(float(v)) for v in (p.x, p.y, p.z, p.yaw, p.pitch, p.roll,
-                                                                              p.range, p.bearing, p.elevation)] + est))
+                                                                              p.range, p.bearing, p.elevation)]
+                                 + est + px))       # px: the tag's center in a 640x480 picture
         return "\x1e".join(recs)
 
     # ---------------- simulator side (main thread)
