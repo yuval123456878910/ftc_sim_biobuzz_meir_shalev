@@ -34,6 +34,10 @@ public class AutoDrive {
   private static final double TURN_MIN = 0.15;      // enough power to actually move
   private static final double TURN_TOLERANCE = 0.75; // degrees (small, so aiming is precise)
   private static final double TURN_TIMEOUT_S = 3;    // never get stuck wobbling around the target
+  // Drive time limit: 1 s + this many seconds per foot (about 2x the expected time at POWER 0.5),
+  // so one stuck wheel can never freeze the whole autonomous
+  private static final double DRIVE_BASE_S = 1.0;
+  private static final double DRIVE_S_PER_FT = 0.75;
 
   private final LinearOpMode op;
   private final DcMotor[] left, right, all;
@@ -71,12 +75,15 @@ public class AutoDrive {
   /** Move every wheel by its own number of ticks (front left, front right, back left, back right). */
   private void run(int... ticks) {
     if (!op.opModeIsActive()) return;
+    int most = 0;
+    for (int t : ticks) most = Math.max(most, Math.abs(t));
+    double end = op.getRuntime() + DRIVE_BASE_S + DRIVE_S_PER_FT * most / TICKS_PER_FT;
     for (int i = 0; i < all.length; i++) {
       all[i].setTargetPosition(all[i].getCurrentPosition() + ticks[i]);
       all[i].setMode(DcMotor.RunMode.RUN_TO_POSITION);
       all[i].setPower(POWER);
     }
-    while (op.opModeIsActive() && busy()) {
+    while (op.opModeIsActive() && busy() && op.getRuntime() < end) {
       op.idle();
     }
     stop();

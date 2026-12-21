@@ -25,11 +25,11 @@ import org.firstinspires.ftc.robotcore.external.navigation.AngleUnit;
 
 public class DriveMotors {
   // ---- CHECK WITH "Wheel Test": every wheel must roll FORWARD on power + ----
-  // backLeft was REVERSE: it spun backwards, so the robot drove in circles.
+  // Both back wheels spun the wrong way (robot didn't drive straight): flipped both.
   public static final DcMotor.Direction FRONT_LEFT = DcMotor.Direction.FORWARD;
   public static final DcMotor.Direction FRONT_RIGHT = DcMotor.Direction.REVERSE;
-  public static final DcMotor.Direction BACK_LEFT = DcMotor.Direction.FORWARD;
-  public static final DcMotor.Direction BACK_RIGHT = DcMotor.Direction.FORWARD;
+  public static final DcMotor.Direction BACK_LEFT = DcMotor.Direction.REVERSE;
+  public static final DcMotor.Direction BACK_RIGHT = DcMotor.Direction.REVERSE;
   /**
    * How the Control Hub is mounted (flat, logo up; USB direction doesn't matter when flat).
    * Check: turn the robot LEFT by hand, the heading on telemetry must go UP. If it goes down
@@ -58,6 +58,10 @@ public class DriveMotors {
     frontRight.setDirection(FRONT_RIGHT);
     backLeft.setDirection(BACK_LEFT);
     backRight.setDirection(BACK_RIGHT);
+    // The run mode stays from the LAST op mode: after an autonomous the wheels can still be in
+    // RUN_TO_POSITION and would not spin from the sticks. Plain power mode here, every time
+    // (AutoDrive sets its own mode after this).
+    for (DcMotor m : all()) m.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);
 
     imu = hardwareMap.get(IMU.class, "imu");
     imu.initialize(new IMU.Parameters(HUB));

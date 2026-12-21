@@ -4,7 +4,9 @@
  *  - X = feet from the "a" wall, Y = feet from the "1" wall (same as ArenaGrid points)
  *  - Needs the direction the robot faces (grid degrees: 0 = toward g, 90 = toward 7,
  *    180 = toward a, -90 = toward 1). The robot must be square to the walls.
- *  - Returns null if a sensor has no reading (wall farther than 2 m).
+ *  - Rule G304: the robot starts TOUCHING a wall. So a sensor with no reading (wall farther
+ *    than 2 m) means the OPPOSITE side touches a wall: front empty = back touches,
+ *    left empty = right side touches. Returns null only if BOTH sensors have no reading.
  * Before competition: measure FRONT_OFFSET_FT and LEFT_OFFSET_FT.
  */
 package org.firstinspires.ftc.teamcode.auto;
@@ -15,22 +17,30 @@ import org.firstinspires.ftc.teamcode.sensors.WallDistance;
 public class WallPosition {
   // ---- MEASURE ON THE ROBOT ----
   /** Feet from the robot center to the front sensor face. */
-  private static final double FRONT_OFFSET_FT = 0;
+  private static final double FRONT_OFFSET_FT = 8.9 / 12.0; // from the simulator robot file
   /** Feet from the robot center to the left sensor face. */
-  private static final double LEFT_OFFSET_FT = 0;
+  private static final double LEFT_OFFSET_FT = 8.9 / 12.0;  // from the simulator robot file
+  /** Feet from the robot center to its back / right side (half the robot: 17.8 in / 2). */
+  private static final double HALF_LENGTH_FT = 8.9 / 12.0;
+  private static final double HALF_WIDTH_FT = 8.9 / 12.0;
   // ------------------------------
 
   /**
-   * Robot center {x, y} in feet, or null if a sensor has no reading.
+   * Robot center {x, y} in feet, or null if BOTH sensors have no reading.
    * flip = the same FLIP_TURNS used for driving (grid is mirrored, so "left" is the other way).
    */
   public static float[] fromWalls(double frontFt, double leftFt, double headingDeg, boolean flip) {
-    if (frontFt == WallDistance.NO_READING || leftFt == WallDistance.NO_READING) {
-      return null;
+    boolean noFront = frontFt == WallDistance.NO_READING;
+    boolean noLeft = leftFt == WallDistance.NO_READING;
+    if (noFront && noLeft) {
+      return null; // nothing measured: don't guess
     }
+    double leftDir = headingDeg + (flip ? -90 : 90);
     float[] pos = {Float.NaN, Float.NaN};
-    apply(pos, headingDeg, frontFt + FRONT_OFFSET_FT);
-    apply(pos, headingDeg + (flip ? -90 : 90), leftFt + LEFT_OFFSET_FT);
+    if (noFront) apply(pos, headingDeg + 180, HALF_LENGTH_FT);  // back touches the wall
+    else apply(pos, headingDeg, frontFt + FRONT_OFFSET_FT);
+    if (noLeft) apply(pos, leftDir + 180, HALF_WIDTH_FT);       // right side touches the wall
+    else apply(pos, leftDir, leftFt + LEFT_OFFSET_FT);
     return pos;
   }
 
