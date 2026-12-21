@@ -4,9 +4,9 @@ __pycache__/
 
 # compiled Java (rebuilt automatically when the simulator starts)
 java_runtime/build/
-opmodes/.java_build/
-opmodes/.java_skipped
-opmodes/.java_tuned/
+opmodes/**/.java_build/
+opmodes/**/.java_skipped
+opmodes/**/.java_tuned/
 
 # constants changed in the Constants tab (this PC only)
 tuning/
