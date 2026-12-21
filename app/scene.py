@@ -5,17 +5,19 @@ import numpy as np
 
 from ursina import Entity, Text, Vec3, color, destroy
 from ursina.models.procedural.cylinder import Cylinder
-from ursina.shaders import lit_with_shadows_shader, unlit_shader
+from ursina.shaders import unlit_shader
+
+from app.lit_shader import lit_shader
 
 from sim import geometry as G
 from panda3d.core import BitMask32
 from sim.world import HELD, STAGED
 
-LIT = lit_with_shadows_shader
+LIT = lit_shader   # not Ursina's lit_with_shadows_shader: Mesa crashes compiling it (app/lit_shader.py)
 ROBOT_CAM_MASK = BitMask32.bit(1)   # robot cameras' pictures (app/robot_camera.py)
 # Ursina pushes the camera position into every entity every frame (~10k calls/s): it is set once per
 # frame on the whole scene instead (SimApp.frame -> share_camera_position), which all entities inherit.
-for _sh in (lit_with_shadows_shader, unlit_shader):
+for _sh in (LIT, unlit_shader):
     _sh.default_input.pop("camera_world_position", None)
     _sh.continuous_input.pop("camera_world_position", None)
 
