@@ -32,7 +32,8 @@ public class HardwareMap implements Iterable<HardwareDevice> {
     public final DeviceMapping<DistanceSensor> distanceSensor = new DeviceMapping<>(DistanceSensor.class);
     public final DeviceMapping<DigitalChannel> digitalChannel = new DeviceMapping<>(DigitalChannel.class);
     public final DeviceMapping<VoltageSensor> voltageSensor = new DeviceMapping<>(VoltageSensor.class);
-    public final Object appContext = null;
+    /** The Robot Controller app (an Activity, as on the phone). The simulator's has no screen to draw on. */
+    public final android.content.Context appContext = new android.app.Activity();
 
     private final Map<String, HardwareDevice> cache = new HashMap<>();
     private Map<String, String> names;

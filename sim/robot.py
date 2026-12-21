@@ -483,6 +483,11 @@ CR_DEADBAND = 0.03
 SERVO_TRAVEL_S = 0.8
 
 
+# The hub's default servo pulse range (PwmControl.PwmRange.defaultRange): position 0 = 600 us, 1 = 2400 us.
+# The simulated servo's travel is for this range; another range (setPwmRange) moves it further or less.
+PWM_DEFAULT_US = (600.0, 2400.0)
+
+
 class ServoState:
     def __init__(self, name, continuous=False):
         self.name = name
@@ -493,6 +498,7 @@ class ServoState:
         self.actual_power = 0.0     # CR servo: what the wheel really does (ramps, deadband)
         self.direction = 1
         self.scale = (0.0, 1.0)
+        self.pwm = PWM_DEFAULT_US    # pulse range (us) for positions 0..1: ServoImplEx.setPwmRange
         self.actual = 0.5           # moves toward commanded at finite speed
         self.mount = 1              # -1: mounted backwards (horn turns the other way)
         self.travel_time = SERVO_TRAVEL_S    # seconds for the full 0..1 range
@@ -667,6 +673,7 @@ class Robot:
             s.power = 0.0
             s.direction = 1
             s.scale = (0.0, 1.0)
+            s.pwm = PWM_DEFAULT_US
 
     def set_pose(self, x, y, th=None):
         """Pick the robot up and put it down here. The IMU feels the turn; the pinpoint's pods are off the

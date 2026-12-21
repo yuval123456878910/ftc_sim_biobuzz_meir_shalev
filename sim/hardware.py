@@ -5,6 +5,8 @@ Names follow the Java SDK (camelCase) so code can be ported back and forth easil
 import math
 import time as _time
 
+from .robot import PWM_DEFAULT_US
+
 
 class OpModeStopped(BaseException):
     """Raised inside an OpMode thread that ignored a stop request for too long."""
@@ -245,7 +247,11 @@ class Servo(HardwareDevice):
         if s.direction < 0:
             p = 1.0 - p
         lo, hi = s.scale
-        s.commanded = lo + p * (hi - lo)
+        c = lo + p * (hi - lo)
+        (a, b), (da, db) = s.pwm, PWM_DEFAULT_US
+        if (a, b) != (da, db):       # pulse width in the set range, as a position in the default range
+            c = Range.clip((a + c * (b - a) - da) / (db - da), 0.0, 1.0)
+        s.commanded = c
         s.position = p
 
     def getPosition(self):
@@ -256,6 +262,9 @@ class Servo(HardwareDevice):
 
     def scaleRange(self, lo, hi):
         self._s.scale = (lo, hi)
+
+    def setPwmRange(self, lower_us, upper_us):
+        self._s.pwm = (float(lower_us), float(upper_us))
 
 
 class CRServo(HardwareDevice):

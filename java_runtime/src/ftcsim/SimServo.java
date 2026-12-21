@@ -1,8 +1,8 @@
 package ftcsim;
 
-import com.qualcomm.robotcore.hardware.Servo;
+import com.qualcomm.robotcore.hardware.ServoImplEx;
 
-public class SimServo implements Servo {
+public class SimServo extends ServoImplEx {
     final String name;
     private Direction dir = Direction.FORWARD;
     private double pos = 0, sent = Double.NaN;
@@ -16,6 +16,10 @@ public class SimServo implements Servo {
     public double getPosition() { return pos; }
     public void setDirection(Direction d) { dir = d; sent = Double.NaN; Bridge.dev("servo", name, "setDirection", d.name()); }
     public Direction getDirection() { return dir; }
+    public void setPwmRange(PwmRange r) {
+        pwmRange = r; sent = Double.NaN;
+        Bridge.dev("servo", name, "setPwmRange", r.usPulseLower, r.usPulseUpper);
+    }
     public void scaleRange(double min, double max) { sent = Double.NaN; Bridge.dev("servo", name, "scaleRange", min, max); }
     public String getDeviceName() { return name; }
     public String getConnectionInfo() { return "sim"; }
