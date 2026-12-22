@@ -37,8 +37,21 @@ def _set_lines(e, verts, cols, key=None):
     elif key is not None and getattr(e, "_lines_key", None) == key:
         return
     e._lines_key = key
-    e.model.vertices = verts
-    e.model.colors = cols
+    # the points are pairs (one line each), but Ursina draws one long line through all of them: make the jump from one
+    # line to the next invisible
+    v2, c2 = [verts[0], verts[1]], [cols[0], cols[1]]
+    for i in range(2, len(verts), 2):
+        a, b = verts[i], verts[i + 1]
+        if a != v2[-1]:
+            v2 += [v2[-1], a, a]
+            c2 += [color.clear, color.clear, cols[i]]
+        elif cols[i] != c2[-1]:
+            v2.append(a)
+            c2.append(cols[i])
+        v2.append(b)
+        c2.append(cols[i + 1])
+    e.model.vertices = v2
+    e.model.colors = c2
     e.model.generate()
 
 

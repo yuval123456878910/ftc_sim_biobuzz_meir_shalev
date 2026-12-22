@@ -19,7 +19,7 @@ Outside a match (Sandbox) the same checks run, but nothing is scored: you see wh
 import math
 
 from . import geometry as G
-from .physics import obb_circle_push
+from .physics import obb_circle_push, rect_corners, sat
 
 MINOR, MAJOR = G.PTS_MINOR_FOUL, G.PTS_MAJOR_FOUL
 RAM_SPEED = 30.0          # in/s: hitting the HIVE frame faster than this counts as ramming (G417 A)
@@ -100,7 +100,8 @@ class Referee:
         if any(abs(cx) > lim or abs(cy) > lim for cx, cy in r.corners()):
             return True
         return any(obb_circle_push(r.x, r.y, r.th, r.hl, r.hw, cx, cy, cr + margin)
-                   for cx, cy, cr in self.world.static_circles(r.height))
+                   for cx, cy, cr in self.world.static_circles(r.height)) or \
+            any(sat(r.corners(), rect_corners((x0 - margin, x1 + margin, y0 - margin, y1 + margin))) for x0, x1, y0, y1 in G.FRAME_BARS)
 
     def _side_of(self, x):
         return "red" if x < 0 else "blue"     # columns A-C = red half, D-F = blue half (G402)

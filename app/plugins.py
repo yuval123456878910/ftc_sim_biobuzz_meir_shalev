@@ -21,8 +21,8 @@ from sim import geometry as G
 from .plugin_window import Window, to_color
 from .scene import V
 
-EVENTS = ("frame", "step", "gamepad", "shot", "shot_result", "intake", "foul", "tip", "phase", "opmode", "robot", "reset")
-BUILT_IN = ("example_dashboard", "example_measure", "example_balls")      # come with the simulator
+EVENTS = ("frame", "step", "gamepad", "shot", "shot_result", "intake", "contact", "foul", "tip", "phase", "opmode", "robot", "reset")
+BUILT_IN = ("example_dashboard", "example_measure", "example_balls", "example_challenge")      # come with the simulator
 TAKEN_KEYS = {"escape", "tab", "f1", "f2", "f3", "f4", "f5"}
 SLOW_MS = 6.0                        # a plugin that takes longer than this per frame is called slow in the menu
 TEMPLATE = '''"""{title}

@@ -383,8 +383,9 @@ compiles a copy (in `opmodes/.java_tuned/`) with your new values. The values are
 
 ## Plugins (your own windows, tools and more)
 
-The **Plugins** menu has add-ons you can turn on and off. Three examples come with the simulator: a driver dashboard with a
-live graph, a measuring tape, and a ball dropper.
+The **Plugins** menu has add-ons you can turn on and off. Four examples come with the simulator: a driver dashboard with a
+live graph, a measuring tape, a ball dropper, and a challenge route (drive through numbered rings against the clock, with
+three routes and your own).
 
 * **Make a new plugin...** makes a small working plugin in `plugins/`. Change the file and press F5.
 * **Add a plugin...** adds one from someone else (`.py` or `.zip`). Only use plugins from people you trust: they can do
@@ -673,6 +674,9 @@ The **Distance sensor beams** overlay draws each distance sensor's beam as long 
   10 weight units (POLLEN = 1, NECTAR = 2; the 3 staged NECTAR = 6). You can change `HIVE_TIP_WEIGHT` in `sim/geometry.py`.
   When it tips, whatever was in the CELL that went down falls out.
 * The FLOWER scoring volume runs from the middle ring (~4 in) to the top. Owner = the top-most NECTAR, bonus = the bottom-most NECTAR.
+* The HIVE's legs are solid, and so is the bar on the floor between the two legs on each side. Robots can drive under the HIVES
+  between the audience side and the back, but not sideways through a pair of legs. The bar's height (2 in) is read off a drawing;
+  change `FRAME_BAR_H` in `sim/geometry.py` if yours is different. Low distance sensors can see the bar.
 * Positions not given in the manual text (the exact FLOWER spots, LOADING ZONE and GARDEN edges) were measured from the manual's
   figures and are close, not CAD-exact. Ball physics is simplified: no spin, and collisions with the HIVE are approximate.
   Penalties are not simulated.

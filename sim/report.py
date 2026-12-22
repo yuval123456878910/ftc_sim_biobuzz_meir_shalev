@@ -191,6 +191,7 @@ class Recorder:
               "speed": _r(math.hypot(robot.vx, robot.vy), 1), "max_push": _r(push, 3), "_last": world.time}
         self._contact[robot.id] = ep
         self.contacts.append(ep)
+        self._tell("contact", ep)
 
     def on_step(self, world):
         # follow shots in flight

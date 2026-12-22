@@ -178,6 +178,8 @@ class FieldView:
             for sy in (-1, 1):
                 beam((x, sy * G.FRAME_HALF_Y, 0), (x, 0, G.PIVOT_Z), 1.3, frame, r)
             beam((x, -G.FRAME_HALF_Y * 0.45, G.PIVOT_Z * 0.55), (x, G.FRAME_HALF_Y * 0.45, G.PIVOT_Z * 0.55), 0.8, frame, r)
+            x0, x1, y0, y1 = G.FRAME_BARS[0 if sx < 0 else 1]      # solid bar on the floor between the two feet
+            box(r, (x, 0, G.FRAME_BAR_H / 2), (x1 - x0, y1 - y0, G.FRAME_BAR_H), frame)
             # logo panel
             box(r, (x, 0, G.PIVOT_Z * 0.62), (0.3, 12, 6), color.rgb(0.95, 0.8, 0.15))
         beam((-G.FRAME_LEG_X, 0, G.PIVOT_Z), (G.FRAME_LEG_X, 0, G.PIVOT_Z), 1.5, frame, r)

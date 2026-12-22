@@ -254,6 +254,12 @@ Overlays are recorded into replays and replay files.
 - **`plugins/`**: Python add-ons with a `setup(sim)` function. They can add windows, mouse tools, field drawings, 3D objects, menu entries, keys, saved values and event functions (`app/plugins.py`, `app/plugin_window.py`).
 - **Menus:** Plugins (on / off, add, make a new one, errors) and Tools. F5 also reloads changed plugins.
 - **Safety:** off until turned on, a question before the first time, an error turns off only that plugin, `--no-plugins`.
+
+### 24. Solid HIVE bars and a challenge route
+- **HIVE frame:** the floor bar between the two legs of each side is solid for robots, balls and distance sensors (`FRAME_BARS`). Before, a robot could drive sideways between the legs.
+- **`plugins/example_challenge.py`**: a timed route through rings, +2 s per bump, best times, own routes. New plugin event: `contact`.
+- **Overlays:** separate lines are no longer joined by extra lines (`_set_lines`).
+
 ---
 
 ## Team code (FTC-Meir-Shalev), written by the team

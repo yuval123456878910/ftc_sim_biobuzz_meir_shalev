@@ -7,7 +7,7 @@ import numpy as np
 from . import geometry as G
 from .hardware import camera_tick
 from .physics import (obb_circle_push, obb_corners, quad_overlaps_rect, ray_circle_2d, ray_obb_2d,
-                      ray_sphere, rot, rot_x, sat, to_local)
+                      ray_sphere, rect_corners, rot, rot_x, sat, to_local)
 
 FREE, HELD, IN_CELL, IN_FLOWER, STAGED, GONE = 0, 1, 2, 3, 4, 5   # GONE: removed from play (hidden)
 GRAVITY = 386.1  # in/s^2
@@ -336,6 +336,13 @@ class World:
                     r.y += p[1] * p[2]
                     what = "a FLOWER" if i < nf else "a HIVE leg"
                     pushed[what] = pushed.get(what, 0.0) + abs(p[2])
+            for bar in G.FRAME_BARS:                       # the bars on the floor between the HIVE legs
+                if bar[0] - reach < r.x < bar[1] + reach and bar[2] - reach < r.y < bar[3] + reach:
+                    m = sat(r.corners(), rect_corners(bar))
+                    if m:
+                        r.x += m[0] * m[2]
+                        r.y += m[1] * m[2]
+                        pushed["a HIVE leg"] = pushed.get("a HIVE leg", 0.0) + m[2]
             x0, y0 = r.x, r.y
             # walls
             cs = r.corners()
@@ -672,6 +679,8 @@ class World:
                     if vn < 0:
                         V[b, 0] -= 1.5 * vn * dx / d
                         V[b, 1] -= 1.5 * vn * dy / d
+            if z < G.FRAME_BAR_H + rb and abs(abs(x) - G.FRAME_LEG_X) < rb + 0.5 and abs(y) < G.FRAME_HALF_Y + rb:
+                self._ball_bar(b, prev)
         # cells
         if z > 25:
             for h in self.hives.values():
@@ -691,6 +700,26 @@ class World:
                         P[b] = prev
                         V[b] *= -0.3
                         return
+
+    def _ball_bar(self, b, prev):
+        """A ball against the bar on the floor between two HIVE legs: pushed out to its nearest side or its top."""
+        P, V, rb = self.pos, self.vel, self.radius[b]
+        x0, x1, y0, y1 = G.FRAME_BARS[1 if P[b, 0] > 0 else 0]
+        x, y, z = (float(v) for v in P[b])
+        dx, dy, dz = x - max(x0, min(x1, x)), y - max(y0, min(y1, y)), z - min(G.FRAME_BAR_H, z)
+        d = math.sqrt(dx * dx + dy * dy + dz * dz)
+        if d >= rb:
+            return
+        if d < 1e-6:                                       # its middle is inside: back to the side it came from
+            dx, dy, dz, d = (1.0 if prev[0] > (x0 + x1) / 2 else -1.0), 0.0, 0.0, 1.0
+            P[b, 0] = x1 + rb if dx > 0 else x0 - rb
+        else:
+            for k, v in enumerate((dx, dy, dz)):
+                P[b, k] += v / d * (rb - d)
+        n = np.array([dx / d, dy / d, dz / d])
+        vn = float(np.dot(V[b], n))
+        if vn < 0:
+            V[b] -= 1.5 * vn * n
 
     def _ball_ball(self, free):
         if len(free) < 2:
@@ -843,6 +872,10 @@ class World:
                 cyl(f.x, f.y, G.FLOWER_TUBE_R, G.FLOWER_TOP_Z + 1, R["flower"], "flower")
             for (lx, ly) in G.hive_leg_points(max(0.0, oz)):
                 cyl(lx, ly, 0.9, G.PIVOT_Z, R["hive leg"], "hive leg")
+            for x0, x1, y0, y1 in G.FRAME_BARS:
+                hit = _ray_box(o, d, (x0, x1, y0, y1, 0.0, G.FRAME_BAR_H))
+                if hit:
+                    take(hit[0], hit[1], R["hive leg"], "hive leg")
             for r in self.robots:
                 if r is ignore_robot:
                     continue
@@ -901,6 +934,10 @@ class World:
                 t2 = ray_circle_2d(ox, oy, ux, uy, lx, ly, 0.9)
                 if t2 is not None and t2 / hn < best:
                     best = t2 / hn
+            for x0, x1, y0, y1 in G.FRAME_BARS:
+                hit = _ray_box(o, d, (x0, x1, y0, y1, 0.0, G.FRAME_BAR_H))
+                if hit and 0 <= hit[0] < best:
+                    best = hit[0]
             for r in self.robots:
                 if r is ignore_robot:
                     continue

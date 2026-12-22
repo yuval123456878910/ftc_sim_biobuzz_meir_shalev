@@ -99,6 +99,7 @@ def setup(sim):
 | `shot` | the shot | a ball leaves the shooter |
 | `shot_result` | the shot, with `result` and `miss` | it is known where the ball went |
 | `intake` | the ball and where from | the robot picks up a ball |
+| `contact` | where and how fast, with `what` (`the field wall`, `a FLOWER`, `a HIVE leg`) | the robot bumps into something |
 | `foul` | the foul | the referee calls a penalty |
 | `tip` | `"red"` or `"blue"` | a HIVE tips |
 | `phase` | `auto`, `transition`, `teleop`, `settle`, `done`, `idle` | the match goes on |

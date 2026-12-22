@@ -40,6 +40,9 @@ def drag_k(kind):
 FRAME_HALF_X = 49.46 / 2     # frame width (x)
 FRAME_HALF_Y = 38.95 / 2     # frame depth at its base (y)
 FRAME_LEG_X = FRAME_HALF_X - 0.5
+FRAME_BAR_H = 2.0            # solid bar on the floor joining the two feet of each A-frame (height read off the drawing):
+                             # robots pass under the HIVES along y (audience <-> back), never through an A-frame along x
+FRAME_BARS = [(s * FRAME_LEG_X - 0.5, s * FRAME_LEG_X + 0.5, -FRAME_HALF_Y, FRAME_HALF_Y) for s in (-1, 1)]   # x0, x1, y0, y1
 PIVOT_Z = 43.95              # pivot axis height above the tiles
 HIVE_X = {"red": -25.5 / 2, "blue": 25.5 / 2}   # hive center-to-center 25.5 in
 HIVE_TILT_DEG = 30.0         # each HIVE rests tilted +-30 deg
