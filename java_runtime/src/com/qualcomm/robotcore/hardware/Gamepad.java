@@ -7,6 +7,43 @@ public class Gamepad {
             start, back, guide, left_stick_button, right_stick_button;
     public volatile boolean cross, circle, square, triangle, options, share, ps, touchpad;
     public int id = 1;
+    /** PS4 / PS5 touchpad: the simulator has none, so no finger is ever on it. */
+    public volatile boolean touchpad_finger_1, touchpad_finger_2;
+    public volatile float touchpad_finger_1_x, touchpad_finger_1_y, touchpad_finger_2_x, touchpad_finger_2_y;
+    /** Triggers as buttons (pressed past half way, like the SDK's edge detection). */
+    public volatile boolean left_trigger_pressed, right_trigger_pressed;
+    public static final int RUMBLE_DURATION_CONTINUOUS = -1, LED_DURATION_CONTINUOUS = -1;
+    private final boolean[] trigDown = new boolean[2], trigUp = new boolean[2];
+
+    /** Rumble and light effects are accepted; the simulator doesn't play them. */
+    public static class RumbleEffect {
+        public static class Builder {
+            public Builder addStep(double rumble1, double rumble2, int durationMs) { return this; }
+            public RumbleEffect build() { return new RumbleEffect(); }
+        }
+    }
+    public static class LedEffect {
+        public static class Builder {
+            public Builder addStep(double r, double g, double b, int durationMs) { return this; }
+            public Builder setRepeating(boolean repeating) { return this; }
+            public LedEffect build() { return new LedEffect(); }
+        }
+    }
+    public void runRumbleEffect(RumbleEffect e) { }
+    public void runLedEffect(LedEffect e) { }
+    public boolean leftTriggerWasPressed() { return take(trigDown, 0); }
+    public boolean rightTriggerWasPressed() { return take(trigDown, 1); }
+    public boolean leftTriggerWasReleased() { return take(trigUp, 0); }
+    public boolean rightTriggerWasReleased() { return take(trigUp, 1); }
+    public boolean touchpadWasPressed() { return false; }
+    public boolean touchpadWasReleased() { return false; }
+    public boolean optionsWasReleased() { return startWasReleased(); }
+    public boolean shareWasReleased() { return backWasReleased(); }
+    public boolean psWasReleased() { return guideWasReleased(); }
+    public void resetEdgeDetection() {
+        java.util.Arrays.fill(pressed, false); java.util.Arrays.fill(released, false);
+        java.util.Arrays.fill(trigDown, false); java.util.Arrays.fill(trigUp, false);
+    }
 
     private final boolean[] prev = new boolean[15];
     private final boolean[] pressed = new boolean[15];
@@ -21,6 +58,10 @@ public class Gamepad {
         right_stick_y = Float.parseFloat(f[3]);
         left_trigger = Float.parseFloat(f[4]);
         right_trigger = Float.parseFloat(f[5]);
+        boolean lt = left_trigger > 0.5f, rt = right_trigger > 0.5f;
+        if (lt != left_trigger_pressed) (lt ? trigDown : trigUp)[0] = true;
+        if (rt != right_trigger_pressed) (rt ? trigDown : trigUp)[1] = true;
+        left_trigger_pressed = lt; right_trigger_pressed = rt;
         boolean[] v = new boolean[15];
         for (int i = 0; i < 15; i++) {
             v[i] = f[6 + i].equals("1");

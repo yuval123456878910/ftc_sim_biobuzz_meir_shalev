@@ -11,6 +11,8 @@ public abstract class OpMode {
     public Telemetry telemetry;
     public Gamepad gamepad1, gamepad2;
     public double time = 0;
+    /** Shared between OpModes: what the autonomous puts here, the TeleOp after it can read. */
+    public static final java.util.HashMap<String, Object> blackboard = new java.util.HashMap<>();
     public int msStuckDetectInit = 5000, msStuckDetectInitLoop = 5000, msStuckDetectStart = 5000,
             msStuckDetectLoop = 5000, msStuckDetectStop = 1000;
     protected boolean stopRequestedByOpMode = false;

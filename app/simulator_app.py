@@ -2,6 +2,7 @@
 import copy
 import math
 import os
+import re
 import textwrap
 import time as time_mod
 import traceback
@@ -106,6 +107,38 @@ OV_SWATCH = {"distance": overlay_data.BEAM, "camera": overlay_data.CAM, "tags": 
              "grid": overlay_data.GRID}
 
 
+def _settings_file(root):
+    return os.path.join(root, "tuning", "settings.json")
+
+
+def last_robot(root):
+    """The robot file used last on this computer (None: never chosen, or it is gone)."""
+    import json
+    try:
+        with open(_settings_file(root), encoding="utf-8") as f:
+            p = json.load(f).get("robot", "")
+    except (OSError, ValueError, AttributeError):
+        return None
+    p = os.path.normpath(p if os.path.isabs(p) else os.path.join(root, p))
+    return p if os.path.isfile(p) else None
+
+
+def remember_robot(root, path):
+    import json
+    p = os.path.abspath(path)
+    try:                                       # relative, so a moved simulator folder keeps working
+        rel = os.path.relpath(p, root)
+        p = p if rel.startswith("..") else rel.replace("\\", "/")
+    except ValueError:
+        pass
+    try:
+        os.makedirs(os.path.join(root, "tuning"), exist_ok=True)
+        with open(_settings_file(root), "w", encoding="utf-8") as f:
+            json.dump({"robot": p}, f, indent=2)
+    except OSError:
+        pass
+
+
 class SimApp:
     def __init__(self, root_dir, config_path):
         self.root_dir = root_dir
@@ -202,7 +235,7 @@ class SimApp:
         self.alliance_cycle = Choice(["red", "blue"], self.robot.alliance, self.set_alliance)
         self.keys_cycle = Choice(["GP1", "GP2", "Both"], self.keys_target, self.set_keys_target)
         self.menubar = MenuBar(t, X0, y, [
-            ("File", self._menu_file), ("Mode", self._menu_mode), ("Simulation", self._menu_sim),
+            ("File", self._menu_file), ("Robot", self._menu_robot), ("Mode", self._menu_mode), ("Simulation", self._menu_sim),
             ("View", self._menu_view), ("Window", self._menu_window), ("Controls", self._menu_controls),
             ("Help", self._menu_help)], width=a - 0.02)
         self.menu_status = label(t, "", a / 2 - 0.015, y - 0.006, 0.62, color.rgb(0.7, 0.75, 0.82))
@@ -453,6 +486,15 @@ class SimApp:
             msg += " Some files only build on the robot and were skipped - see the left panel."
         if found or not self.error_text or self.error_text.startswith("Note:"):
             self.status(msg, error=not found)
+        from sim.robot import missing_devices
+        miss = missing_devices(self.robot.cfg, dest)
+        if found and miss and dialogs.ask_yes_no(
+                "Make a robot for this code?",
+                f"This code uses {len(miss)} device name{'s' if len(miss) != 1 else ''} that the robot "
+                f"\"{self.robot.cfg.get('name', '')}\" doesn't have:\n\n" + ", ".join(n for n, _, _ in miss[:10])
+                + (" ..." if len(miss) > 10 else "") + "\n\nIts OpModes would stop with an error. Make a new robot from the "
+                "code, with these names?\n(You can also do it later: Robot > Make a robot from my code.)"):
+            self.robot_from_my_code(dest)
 
     def upload_code(self):
         """Copy the team's OpMode files (.py or .java) into /opmodes, load them and select them."""
@@ -515,6 +557,9 @@ class SimApp:
     def _on_error(self, runner, tb):
         self.recorder.error(self.world, f"{runner.name} crashed:\n{tb}")
         last = tb.strip().splitlines()
+        if "find a hardware device with name" in tb or "No device named" in tb:
+            self.status("The robot doesn't have a device your code asks for. Robot > Make a robot from my code builds one "
+                        "that does.", error=True, seconds=20)
         if getattr(runner.cls, "_java", False):
             # Java: exception first, then the frames from the team's own code
             keep = [ln for ln in last if not ln.strip().startswith(("at ftcsim.", "at java.", "at jdk."))]
@@ -899,8 +944,10 @@ class SimApp:
         self.status("Dummy robot added (it doesn't drive - drag it around as an obstacle / defender)")
 
     def load_robot_config(self, path):
+        self.stop_opmode()                     # its code holds the old robot's motors
         cfg = load_config(path)
         self.config_path = path
+        remember_robot(self.root_dir, path)
         self.robot.alliance = cfg.get("alliance", "red")
         self.robot.apply_config(cfg)
         self.robot.reset_pose()
@@ -936,6 +983,82 @@ class SimApp:
               tip="Save a summary of this run (shots, points, bumps, errors) to the reports folder."),
             I("Open replay file...", self.open_replay, tip="Watch a run you saved before."),
         ]
+
+    # ---------------- robots: one file per robot in robots/, any team can have its own
+    def robot_files(self):
+        """[(name shown, path)] of the robots in robots/."""
+        import json
+        folder, out = os.path.join(self.root_dir, "robots"), []
+        for f in sorted(os.listdir(folder)) if os.path.isdir(folder) else []:
+            if f.endswith(".json"):
+                p = os.path.join(folder, f)
+                try:
+                    with open(p, encoding="utf-8") as fh:
+                        out.append((str(json.load(fh).get("name") or f[:-5]), p))
+                except (OSError, ValueError, AttributeError):
+                    continue
+        return out
+
+    def _menu_robot(self):
+        I = self._item
+        same = os.path.normcase(os.path.abspath(self.config_path))
+        out = [I(n if len(n) < 34 else n[:32] + "...", lambda p=p: self.load_robot_config(p),
+                 check=os.path.normcase(os.path.abspath(p)) == same,
+                 tip="Use this robot. It opens again next time.") for n, p in self.robot_files()[:12]]
+        return out + [None,
+                      I("Make a robot from my code...", self.robot_from_my_code,
+                        tip="Reads the device names in your code and builds a robot that has them, with your wheels, "
+                            "intake and shooter."),
+                      I("Edit this robot...", lambda: self.set_mode("editor"),
+                        tip="Size, weight, motors, sensors, camera and 3D model."),
+                      I("Open robot file...", self.open_robot_file, tip="Use a robot (.json) someone sent you.")]
+
+    def open_robot_file(self):
+        from . import dialogs
+        p = dialogs.open_file("Open robot", [("Robot", "*.json")], initialdir=os.path.join(self.root_dir, "robots"))
+        if p:
+            self.load_robot_config(p)
+
+    def code_folders(self):
+        return [d for d in sorted(os.listdir(self.opmode_dir))
+                if os.path.isdir(os.path.join(self.opmode_dir, d)) and not d.startswith((".", "__")) and d != "java"] \
+            if os.path.isdir(self.opmode_dir) else []
+
+    def robot_from_my_code(self, folder=None):
+        """Build a robot config from uploaded code (sim/robot_maker.py), save it in robots/ and use it."""
+        from . import dialogs
+        from sim.robot import save_config
+        from sim.robot_maker import robot_from_code
+        if folder is None:
+            names = self.code_folders()
+            if not names:
+                self.status("Upload your code first (File > Upload code folder...), then make the robot from it.", error=True)
+                return
+            k = 0 if len(names) == 1 else dialogs.pick_one("Make a robot", "Which code is the robot for?", names)
+            if k is None:
+                return
+            folder = os.path.join(self.opmode_dir, names[k])
+        name = dialogs.ask_string("Name of the robot (for example your team)", os.path.basename(folder))
+        if not name or not name.strip():
+            return
+        name = name.strip()
+        fname = re.sub(r"[^\w\-]+", "_", name).strip("_") or "my_robot"
+        path = os.path.join(self.root_dir, "robots", fname + ".json")
+        if os.path.exists(path) and not dialogs.ask_yes_no("Replace robot?", f"There is already a robot robots/{fname}.json. "
+                                                                          "Replace it? Your changes to it are lost."):
+            return
+        picked = [getattr(c, "_opmode_file", "") for cyc, lst in ((self.tele_cycle, self.teleops), (self.auto_cycle, self.autos))
+                  for c in lst if c._opmode_name == cyc.value]
+        cfg, notes = robot_from_code(folder, name, [f for f in picked if f])
+        cfg["alliance"] = self.robot.alliance
+        save_config(cfg, path)
+        if self.mode == "editor":
+            self.set_mode("sandbox")
+        self.load_robot_config(path)
+        dialogs.show_info("Your robot is ready", f"Made robots/{fname}.json from your code:\n\n"
+                          + "\n".join("- " + n for n in notes)
+                          + "\n\nThe code can't say how big your robot is or where the sensors, intake and shooter sit. "
+                            "Set that in Robot > Edit this robot. Then press INIT and START.")
 
     def _menu_mode(self):
         I = self._item

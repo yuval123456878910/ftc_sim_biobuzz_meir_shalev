@@ -31,6 +31,8 @@ public class HardwareMap implements Iterable<HardwareDevice> {
     public final DeviceMapping<ColorSensor> colorSensor = new DeviceMapping<>(ColorSensor.class);
     public final DeviceMapping<DistanceSensor> distanceSensor = new DeviceMapping<>(DistanceSensor.class);
     public final DeviceMapping<DigitalChannel> digitalChannel = new DeviceMapping<>(DigitalChannel.class);
+    public final DeviceMapping<AnalogInput> analogInput = new DeviceMapping<>(AnalogInput.class);
+    public final DeviceMapping<LED> led = new DeviceMapping<>(LED.class);
     public final DeviceMapping<VoltageSensor> voltageSensor = new DeviceMapping<>(VoltageSensor.class);
     /** The Robot Controller app (an Activity, as on the phone). The simulator's has no screen to draw on. */
     public final android.content.Context appContext = new android.app.Activity();
@@ -59,18 +61,32 @@ public class HardwareMap implements Iterable<HardwareDevice> {
                 }
                 if (kind.equals("crservo")) throw new IllegalArgumentException("'" + name + "' is a continuous servo: use CRServo.class");
                 Bridge.call("H", "servo", name); return new SimServo(name);
-            case "distance": Bridge.call("H", "distance", name); return new Rev2mDistanceSensor(name);
+            case "distance": Bridge.call("H", "distance", name);
+                return new com.qualcomm.hardware.andymark.AndyMarkTOF(name);     // also a Rev2mDistanceSensor
             case "color": Bridge.call("H", "color", name); return new RevColorSensorV3(name);
             case "touch": Bridge.call("H", "touch", name); return new RevTouchSensor(name);
-            case "imu": Bridge.call("H", "imu", name); return new SimIMU(name);
+            case "imu": Bridge.call("H", "imu", name);
+                return want == IMU.class || !want.isAssignableFrom(SimOldIMU.class) || want.isAssignableFrom(SimIMU.class)
+                        ? new SimIMU(name) : new SimOldIMU(name);                // BNO055IMU and gyro interfaces
             case "camera":
                 Bridge.call("H", "camera", name);
                 if (want == com.qualcomm.hardware.limelightvision.Limelight3A.class)
                     return new com.qualcomm.hardware.limelightvision.Limelight3A(name);
                 return new SimWebcam(name);
-            case "odometry": Bridge.call("H", "odometry", name); return new GoBildaPinpointDriver(name);
+            case "odometry": Bridge.call("H", "odometry", name);
+                return want == com.qualcomm.hardware.sparkfun.SparkFunOTOS.class
+                        ? new com.qualcomm.hardware.sparkfun.SparkFunOTOS(name) : new GoBildaPinpointDriver(name);
             default: throw new IllegalArgumentException("unknown device kind " + kind);
         }
+    }
+
+    /** Lights and analog ports: nothing on the simulated robot, so any name works and they do nothing. */
+    private static HardwareDevice accessory(Class<?> c, String name) {
+        if (c == LED.class) return new LED(name);
+        if (c == AnalogInput.class) return new AnalogInput(name);
+        if (c == com.qualcomm.hardware.rev.RevBlinkinLedDriver.class) return new com.qualcomm.hardware.rev.RevBlinkinLedDriver(name);
+        if (c == com.qualcomm.hardware.sparkfun.SparkFunLEDStick.class) return new com.qualcomm.hardware.sparkfun.SparkFunLEDStick(name);
+        return null;
     }
 
     public <T> T get(Class<? extends T> classOrInterface, String deviceName) {
@@ -90,10 +106,14 @@ public class HardwareMap implements Iterable<HardwareDevice> {
     public <T> T tryGet(Class<? extends T> classOrInterface, String deviceName) {
         if (classOrInterface == LynxModule.class) return (T) hub;
         if (classOrInterface == VoltageSensor.class) return (T) voltage;
+        HardwareDevice extra = accessory(classOrInterface, deviceName);
+        if (extra != null) return (T) cache.computeIfAbsent(deviceName + "|" + classOrInterface.getSimpleName(), k -> extra);
         String kind = names().get(deviceName);
         if (kind == null) return null;
+        boolean own = kind.equals("imu") || kind.equals("odometry");      // one object per class asked for
         String key = deviceName + "|" + kind + "|" + (CRServo.class.isAssignableFrom(classOrInterface) ? "cr"
-                : classOrInterface == com.qualcomm.hardware.limelightvision.Limelight3A.class ? "ll" : "");
+                : classOrInterface == com.qualcomm.hardware.limelightvision.Limelight3A.class ? "ll"
+                : own ? classOrInterface.getSimpleName() : "");
         HardwareDevice d = cache.get(key);
         if (d == null) {
             try {

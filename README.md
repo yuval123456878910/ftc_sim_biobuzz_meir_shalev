@@ -21,7 +21,8 @@ installed system-wide; delete those two folders to undo it. Later runs start rig
 reinstalled by themselves when `requirements.txt` changes. If the download is not possible, the launchers use an
 installed Python 3.10+ instead.
 
-Both launchers start with the team robot (`robots/meir_shalev.json`). Arguments go to `main.py`, so
+Both launchers open the robot you used last (the first time: `robots/default_robot.json`, which the example OpModes
+are made for). Pick another in the **Robot** menu. Arguments go to `main.py`, so
 `run.bat robots\default_robot.json` or `./run.sh robots/default_robot.json` starts with another robot.
 
 If you already have Python 3.10+, the manual way still works:
@@ -46,7 +47,7 @@ python main.py
   * Arch / Omarchy / Manjaro: `sudo pacman -S jdk-openjdk`
   * Ubuntu / Debian: `sudo apt install openjdk-17-jdk`
 
-  Without a JDK, none of the Java OpModes (Drive Main, Parking, Main Controller ...) appear, and the left panel
+  Without a JDK, none of the Java OpModes (your team's code) appear, and the left panel
   says so.
 * Laggy? The frame rate is in the bottom-right corner (30+ is fine). If the simulator says it draws "without a
   graphics driver" (software rendering), install your graphics card's driver: on Arch / Omarchy for example
@@ -66,6 +67,38 @@ python main.py
 Java OpModes also need a Java JDK (17 or newer). The simulator finds it through JAVA_HOME or PATH, in the usual
 install folders, or Android Studio's built-in JDK, so if you already program your robot in Android Studio there
 is nothing to install.
+
+## Start here: use it with your own team's code
+
+Works for any FTC team. No device names to type.
+
+1. **File > Upload code folder...** and pick your FTC project (or its TeamCode folder). Your files are only read.
+2. The simulator sees which device names your code uses and offers to **make a robot from it**. Say yes and give it a
+   name. (Later: **Robot > Make a robot from my code...**)
+3. Pick your OpMode on the left, press **INIT**, then **START**. Drive with W/A/S/D and the arrow keys, or a controller.
+4. **Robot > Edit this robot...**: set your robot's size and weight, and where its sensors, intake and shooter sit. The
+   code doesn't say that, so they start with typical values.
+
+What it takes from your code: every device name and type, the motor directions, and from the names which motors are the
+wheels (`leftFront`, `fl`, `back_right_drive`, `left_drive` ...), the intake and the shooter. It understands 4-wheel
+mecanum and 2-wheel tank robots, names kept in constants, and a separate hardware class. Wheels called `motor1`,
+`motor2` can't be guessed: pick them in the Robot Editor's Motors tab.
+
+Every robot is a file in `robots/`, listed in the **Robot** menu. The one you used last opens next time.
+
+**What runs:** 56 of FIRST's 65 official sample OpModes compile. Real values come from the simulated robot for motors,
+servos, `IMU` and the older `BNO055IMU`, distance / color / touch sensors, goBILDA Pinpoint, SparkFun OTOS, Limelight
+AprilTags and webcam AprilTags. `blackboard` carries values from autonomous to TeleOp.
+
+**Accepted but does nothing:** LEDs, Blinkin, sounds, gamepad rumble, the browser side of FTC Dashboard, analog inputs
+(always 0 V), and color-blob vision (never finds a blob).
+
+**Doesn't work yet:** OctoQuad, navX, HuskyLens and Modern Robotics sensors, phone cameras, and `static` variables that
+should survive from autonomous to TeleOp (each OpMode starts fresh here: use `blackboard`). An OpMode that needs
+something missing is skipped, and the left panel says why.
+
+**Libraries** (Road Runner, Pedro Pathing, FTCLib ...): put their `.jar` / `.aar` files in `java_libs/` and press F5. See
+`java_libs/README.txt`. The mechanism is tested with small libraries, not with these big ones.
 
 ## goBILDA StarterBot (Mecanum) for BIOBUZZ
 

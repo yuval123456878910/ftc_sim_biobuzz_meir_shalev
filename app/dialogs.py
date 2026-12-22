@@ -63,6 +63,15 @@ def ask_yes_no(title, message):
         root.destroy()
 
 
+def show_info(title, message):
+    from tkinter import messagebox
+    root = _root()
+    try:
+        messagebox.showinfo(title, message, parent=root)
+    finally:
+        root.destroy()
+
+
 def pick_many(title, message, items, checked=None, note=""):
     """A checklist: returns the indexes of the ticked items, or None if cancelled."""
     import tkinter as tk

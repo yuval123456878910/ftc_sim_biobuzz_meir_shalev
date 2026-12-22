@@ -1,6 +1,6 @@
 """FTC BIOBUZZ 3D simulator.
 
-    python main.py                       # the team robot (robots/meir_shalev.json)
+    python main.py                       # the robot used last (first time: robots/default_robot.json)
     python main.py robots/my_robot.json  # your own robot config
 """
 import os
@@ -21,12 +21,10 @@ ursina_app = Ursina(title="FTC BIOBUZZ Simulator", borderless=False, development
                     show_ursina_splash=False, size=(1600, 900),
                     vsync=False)   # vsync rounds a 20 ms frame up to 33 ms (and 37 ms up to 50 ms)
 
-from app.simulator_app import SimApp  # noqa: E402
+from app.simulator_app import SimApp, last_robot  # noqa: E402
 
-# start with the team robot; fall back to the generic one if that file is missing
-STARTUP_ROBOT = os.path.join(ROOT, "robots", "meir_shalev.json")
-if not os.path.isfile(STARTUP_ROBOT):
-    STARTUP_ROBOT = os.path.join(ROOT, "robots", "default_robot.json")
+# start with the robot used last; the first time with the generic one, which the example OpModes are made for
+STARTUP_ROBOT = last_robot(ROOT) or os.path.join(ROOT, "robots", "default_robot.json")
 config = sys.argv[1] if len(sys.argv) > 1 else STARTUP_ROBOT
 sim = SimApp(ROOT, os.path.abspath(config))
 ursina_app.run()

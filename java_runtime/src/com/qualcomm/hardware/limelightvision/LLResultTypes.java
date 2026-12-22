@@ -50,8 +50,8 @@ public class LLResultTypes {
         public Pose3D getRobotPoseFieldSpace() { return null; }
     }
 
-    public static class ColorResult { public double getTargetXDegrees() { return 0; } public double getTargetYDegrees() { return 0; } public double getTargetArea() { return 0; } }
-    public static class DetectorResult { public String getClassName() { return ""; } public double getConfidence() { return 0; } public double getTargetXDegrees() { return 0; } public double getTargetYDegrees() { return 0; } }
+    public static class ColorResult { public double getTargetAreaPercent() { return 0; } public double getTargetXDegrees() { return 0; } public double getTargetYDegrees() { return 0; } public double getTargetArea() { return 0; } }
+    public static class DetectorResult { public double getTargetArea() { return 0; } public String getClassName() { return ""; } public double getConfidence() { return 0; } public double getTargetXDegrees() { return 0; } public double getTargetYDegrees() { return 0; } }
     public static class ClassifierResult { public String getClassName() { return ""; } public double getConfidence() { return 0; } }
     public static class BarcodeResult { public String getData() { return ""; } public String getFamily() { return ""; } }
 }

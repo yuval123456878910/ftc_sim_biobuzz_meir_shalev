@@ -245,31 +245,13 @@ def add_device(cfg, t, name, pos=None):
 
 def devices_in_code(folder):
     """Devices the OpModes ask hardwareMap for: {name: (type, [files])}. Reads .java and .py files."""
-    import re
-    get_re = re.compile(r'hardwareMap\s*\.\s*get\s*\(\s*([A-Za-z_][\w.]*?)(?:\.class)?\s*,\s*"([^"]+)"\s*\)')
-    map_re = re.compile(r'hardwareMap\s*\.\s*(\w+)\s*\.\s*get\s*\(\s*"([^"]+)"\s*\)')
+    from .robot_maker import read_code
     found = {}
-    for root, dirs, files in os.walk(folder):
-        dirs[:] = [d for d in dirs if not d.startswith(".") and d != "__pycache__"]
-        for f in files:
-            if not f.endswith((".java", ".py")):
-                continue
-            p = os.path.join(root, f)
-            try:
-                with open(p, encoding="utf-8") as fh:
-                    txt = fh.read()
-            except (OSError, UnicodeDecodeError):
-                continue
-            hits = [(_CLASS_TYPES.get(cls.split(".")[-1]), n) for cls, n in get_re.findall(txt)]
-            hits += [(_MAPPING_TYPES.get(m), n) for m, n in map_re.findall(txt)]
-            for t, n in hits:
-                if t is None:
-                    continue
-                prev = found.get(n)
-                if prev is None:
-                    found[n] = (t, [p])
-                elif p not in prev[1]:
-                    prev[1].append(p)
+    for f in read_code(folder):
+        for t, n, _ in f["devices"]:
+            files = found.setdefault(n, (t, []))[1]
+            if f["file"] not in files:
+                files.append(f["file"])
     return found
 
 

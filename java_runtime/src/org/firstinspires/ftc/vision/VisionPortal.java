@@ -16,6 +16,10 @@ public abstract class VisionPortal {
         return b.build();
     }
 
+    public static VisionPortal easyCreateWithDefaults(org.firstinspires.ftc.robotcore.external.hardware.camera.BuiltinCameraDirection camera, VisionProcessor... processors) {
+        throw new IllegalArgumentException("the simulator has no phone camera: use a webcam");
+    }
+
     public static int[] makeMultiPortalView(int n, MultiPortalLayout layout) { return new int[n]; }
 
     public static class Builder {

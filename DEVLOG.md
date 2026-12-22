@@ -243,6 +243,12 @@ Overlays are recorded into replays and replay files.
   - Hidden lines are no longer rebuilt every frame.
   - Changing label numbers update 10x a second.
   - All overlays on: 33-37 fps with the picture camera. None: 45-49.
+
+### 22. For any FTC team
+- **Robot from the team's code** (`sim/robot_maker.py`): device names, types and motor directions from the code; wheels, intake and shooter from the names. Offered after an upload, or Robot > Make a robot from my code.
+- **Robot menu:** all robots in `robots/`; the last one used opens next time (`tuning/settings.json`), the first time the default robot.
+- **SDK:** 56 of FIRST's 65 sample OpModes compile (30 before). New: BNO055IMU, SparkFun OTOS, FTC Dashboard, `blackboard`, trigger edges, LEDs, Blinkin, sounds, color-blob processors (empty results), switchable cameras.
+- **Libraries:** `.jar` / `.aar` files in `java_libs/`.
 ---
 
 ## Team code (FTC-Meir-Shalev), written by the team

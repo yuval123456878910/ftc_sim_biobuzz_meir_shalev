@@ -11,6 +11,7 @@ public class Rev2mDistanceSensor implements DistanceSensor {
         return unit.fromInches(Bridge.num(Bridge.dev("distance", name, "getDistance", "INCH")));
     }
     public boolean didTimeoutOccur() { return false; }
+    public byte getModelID() { return (byte) 0xEE; }          // the VL53L0X's own id
     public Manufacturer getManufacturer() { return Manufacturer.STMicroelectronics; }
     public String getDeviceName() { return name; }
     public String getConnectionInfo() { return "sim"; }

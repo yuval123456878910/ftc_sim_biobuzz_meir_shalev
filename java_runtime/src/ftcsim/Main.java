@@ -17,7 +17,7 @@ public final class Main {
         File dir = new File(args[1]);
         URLClassLoader loader = new URLClassLoader(new URL[]{dir.toURI().toURL()}, Main.class.getClassLoader());
         if (args[0].equals("list")) list(dir, loader);
-        else run(loader, args[2]);
+        else run(dir, loader, args[2]);
     }
 
     static void list(File dir, ClassLoader loader) throws IOException {
@@ -51,9 +51,49 @@ public final class Main {
         }
     }
 
-    static void run(ClassLoader loader, String className) {
+    /** OpMode.blackboard outlives an OpMode on the robot; here every run is its own process, so it goes to a file. */
+    private static void loadBlackboard(File f, ClassLoader loader) {
+        if (!f.isFile()) return;
+        try (ObjectInputStream in = new ObjectInputStream(new FileInputStream(f)) {
+            @Override protected Class<?> resolveClass(ObjectStreamClass d) throws IOException, ClassNotFoundException {
+                try { return Class.forName(d.getName(), false, loader); } catch (ClassNotFoundException e) { return super.resolveClass(d); }
+            }
+        }) {
+            int n = in.readInt();
+            for (int i = 0; i < n; i++) {
+                String k = in.readUTF();
+                byte[] b = new byte[in.readInt()];
+                in.readFully(b);
+                try (ObjectInputStream one = new ObjectInputStream(new ByteArrayInputStream(b)) {
+                    @Override protected Class<?> resolveClass(ObjectStreamClass d) throws IOException, ClassNotFoundException {
+                        try { return Class.forName(d.getName(), false, loader); } catch (ClassNotFoundException e) { return super.resolveClass(d); }
+                    }
+                }) { OpMode.blackboard.put(k, one.readObject()); } catch (Exception ignored) { }
+            }
+        } catch (Exception ignored) { }
+    }
+
+    private static void saveBlackboard(File f) {
+        Map<String, byte[]> m = new LinkedHashMap<>();
+        for (Map.Entry<String, Object> e : OpMode.blackboard.entrySet()) {
+            ByteArrayOutputStream b = new ByteArrayOutputStream();
+            try (ObjectOutputStream o = new ObjectOutputStream(b)) { o.writeObject(e.getValue()); } catch (IOException x) {
+                System.err.println("blackboard: \"" + e.getKey() + "\" can't be kept for the next OpMode (" + x + ")");
+                continue;
+            }
+            m.put(e.getKey(), b.toByteArray());
+        }
+        try (ObjectOutputStream o = new ObjectOutputStream(new FileOutputStream(f))) {
+            o.writeInt(m.size());
+            for (Map.Entry<String, byte[]> e : m.entrySet()) { o.writeUTF(e.getKey()); o.writeInt(e.getValue().length); o.write(e.getValue()); }
+        } catch (IOException ignored) { }
+    }
+
+    static void run(File dir, ClassLoader loader, String className) {
         Bridge.init();
         int code = 0;
+        File board = new File(dir, ".blackboard");
+        loadBlackboard(board, loader);
         try {
             Bridge.hello();
             Class<?> c = Class.forName(className, true, loader);
@@ -75,6 +115,7 @@ public final class Main {
                 code = 1;
             }
         }
+        saveBlackboard(board);
         try { Bridge.call("F"); } catch (Throwable ignored) { }
         System.exit(code);
     }

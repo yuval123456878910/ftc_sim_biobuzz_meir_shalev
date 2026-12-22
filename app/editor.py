@@ -813,6 +813,8 @@ class Editor:
         if path:
             self.app.config_path = path
             self.save()
+            from .simulator_app import remember_robot
+            remember_robot(self.app.root_dir, path)
             self.build()
 
     def open_config(self):

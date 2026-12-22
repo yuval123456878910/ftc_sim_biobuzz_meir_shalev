@@ -43,6 +43,7 @@ public class LLResult {
         return fiducials.isEmpty() ? 0 : s / fiducials.size();
     }
     public long getStaleness() { return 0; }
+    public double[] getPythonOutput() { return new double[8]; }
     public double getCaptureLatency() { return 0; }
     public double getTargetingLatency() { return 0; }
     public double getParseLatency() { return 0; }

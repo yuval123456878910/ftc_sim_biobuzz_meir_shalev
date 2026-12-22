@@ -23,7 +23,7 @@ public final class SimVision {
     }
 
     public static class Portal extends VisionPortal {
-        final CameraName camera;
+        CameraName camera;                       // for a switchable camera: the one in use
         final Map<VisionProcessor, Boolean> enabled = new LinkedHashMap<>();
         boolean streaming = true;
         final List<VisionProcessor> custom = new java.util.ArrayList<>();
@@ -31,7 +31,7 @@ public final class SimVision {
         int width = 640, height = 480;
         public Portal(CameraName camera, List<VisionProcessor> processors) { this(camera, processors, null); }
         public Portal(CameraName camera, List<VisionProcessor> processors, android.util.Size size) {
-            this.camera = camera;
+            this.camera = camera instanceof SimSwitchableCamera ? ((SimSwitchableCamera) camera).getMembers()[0] : camera;
             if (size != null) { width = size.getWidth(); height = size.getHeight(); }
             for (VisionProcessor p : processors) {
                 enabled.put(p, true);
@@ -104,7 +104,7 @@ public final class SimVision {
             return c == null ? null : type.cast(c);
         }
         public CameraName getActiveCamera() { return camera; }
-        public void setActiveCamera(WebcamName w) { }
+        public void setActiveCamera(WebcamName w) { camera = w; }
         public void close() { streaming = false; portals.remove(this); }
     }
 

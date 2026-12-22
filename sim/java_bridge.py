@@ -86,6 +86,27 @@ def _sources(folder):
     return sorted(out)
 
 
+LIBS_DIR = os.path.join(ROOT, "java_libs")
+
+
+def library_jars():
+    """Libraries a team's code needs (java_libs/*.jar and *.aar): on the classpath to compile and to run.
+    An .aar (Android library) is a zip with a classes.jar inside: that part is taken out."""
+    import zipfile
+    jars = sorted(glob.glob(os.path.join(LIBS_DIR, "*.jar")))
+    for a in sorted(glob.glob(os.path.join(LIBS_DIR, "*.aar"))):
+        out = os.path.join(LIBS_DIR, ".extracted", os.path.basename(a)[:-4] + ".jar")
+        try:
+            if not os.path.isfile(out) or os.path.getmtime(out) < os.path.getmtime(a):
+                os.makedirs(os.path.dirname(out), exist_ok=True)
+                with zipfile.ZipFile(a) as z, open(out, "wb") as f:
+                    f.write(z.read("classes.jar"))
+            jars.append(out)
+        except (OSError, KeyError, zipfile.BadZipFile):
+            continue
+    return jars
+
+
 def _stamp(files):
     h = hashlib.sha1()
     for f in files:
@@ -97,7 +118,8 @@ def _stamp(files):
 def _compile(javac, files, out_dir, classpath=None):
     """Compile `files` into out_dir unless nothing changed. Returns error text or None."""
     stamp_file = os.path.join(out_dir, ".stamp")
-    stamp = _stamp(files + ([classpath] if classpath and os.path.isfile(classpath) else []))
+    libs = library_jars() if classpath else []
+    stamp = _stamp(files + libs + ([classpath] if classpath and os.path.isfile(classpath) else []))
     if os.path.isfile(stamp_file) and open(stamp_file).read() == stamp:
         return None
     shutil.rmtree(out_dir, ignore_errors=True)
@@ -107,7 +129,7 @@ def _compile(javac, files, out_dir, classpath=None):
         f.write("\n".join('"' + p.replace("\\", "/") + '"' for p in files))
     cmd = [javac, "-encoding", "UTF-8", "-nowarn", "-Xlint:none", "-g", "-d", out_dir]
     if classpath:
-        cmd += ["-cp", classpath]
+        cmd += ["-cp", os.pathsep.join([classpath] + libs)]
     r = _run(cmd + ["@" + argfile])
     if r.returncode != 0:
         shutil.rmtree(out_dir, ignore_errors=True)
@@ -129,7 +151,7 @@ def _compile_skipping(javac, files, out_dir, runtime, folder, rounds=8):
         _ERR_RE = re.compile(r"^(.+?\.java):\d+: error: (.*)$", re.M)
     skip_file = os.path.join(folder, ".java_skipped")
     rs = os.path.join(runtime, ".stamp")
-    full = _stamp(files + ([rs] if os.path.isfile(rs) else []))
+    full = _stamp(files + library_jars() + ([rs] if os.path.isfile(rs) else []))
     if os.path.isfile(skip_file):                          # same sources as last time: reuse the skip list
         try:
             with open(skip_file, encoding="utf-8") as f:
@@ -196,8 +218,7 @@ def load_java_opmodes(folder):
                "(Ubuntu, Debian). A 'jre' package alone is not enough: it has no javac."
                if sys.platform.startswith("linux") else
                "Install a JDK (17 or newer, e.g. from adoptium.net) or Android Studio.")
-        return [], [], ["Found .java OpModes but no Java JDK (javac), so the Java OpModes (Drive Main, Parking, "
-                        "Main Controller ...) can't load. " + how + " Then press Reload."]
+        return [], [], ["Found .java OpModes but no Java JDK (javac), so your Java OpModes can't load. " + how + " Then press Reload."]
     javac, java = jdk
     try:
         runtime = _runtime(javac)
@@ -209,7 +230,7 @@ def load_java_opmodes(folder):
     files, skipped = _compile_skipping(javac, files, out_dir, runtime, folder)
     if files is None:
         return [], [], ["Java compile errors:\n" + _trim_javac(skipped.replace(folder + os.sep, ""))]
-    cp = os.pathsep.join([runtime, out_dir])
+    cp = os.pathsep.join([runtime, out_dir] + library_jars())
     r = _run([java, "-cp", cp, "ftcsim.Main", "list", out_dir], timeout=60)
     autos, teleops, errors = [], [], []
     if r.returncode != 0:

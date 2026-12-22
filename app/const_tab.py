@@ -116,7 +116,8 @@ class ConstTab:
         for f in folders:
             if src and any(c.rel.startswith(f + "/") and c.rel.endswith("/" + src) for c in self.consts):
                 return f
-        return "FTC-Meir-Shalev" if "FTC-Meir-Shalev" in folders else (folders[0] if folders else None)
+        own = [f for f in folders if f not in ("java", "(opmodes)")]           # uploaded code before the examples
+        return own[0] if own else (folders[0] if folders else None)
 
     def in_folder(self):
         return [c for c in self.consts if (c.rel.split("/")[0] if "/" in c.rel else "(opmodes)") == self.folder]
