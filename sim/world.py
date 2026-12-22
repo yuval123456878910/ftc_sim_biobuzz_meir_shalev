@@ -87,11 +87,9 @@ class Hive:
         """World position + outward normal of every AprilTag (bottom of each cell)."""
         out = []
         for side in (+1, -1):
-            ids = G.APRILTAG_IDS[(self.alliance, side)]
             ly = side * (G.CELL_GAP_HALF + G.CELL_LEN / 2)
             lz = G.CELL_AXIS_UP - G.CELL_HEIGHT / 2 - G.TAG_BELOW_CELL
-            for i, tid in enumerate(ids):
-                lx = (i - 1.5) * 4.4
+            for tid, lx in G.hive_tags(self.alliance, side):
                 p = self.to_world(lx, ly, lz)
                 ny, nz = rot_x(0.0, -1.0, self.angle)
                 out.append((tid, p, (0.0, ny, nz)))

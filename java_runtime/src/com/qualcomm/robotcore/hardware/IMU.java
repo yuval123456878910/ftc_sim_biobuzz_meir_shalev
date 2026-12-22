@@ -11,5 +11,6 @@ public interface IMU extends HardwareDevice {
     void resetYaw();
     YawPitchRollAngles getRobotYawPitchRollAngles();
     Orientation getRobotOrientation(AxesReference reference, AxesOrder order, AngleUnit angleUnit);
+    Quaternion getRobotOrientationAsQuaternion();
     AngularVelocity getRobotAngularVelocity(AngleUnit angleUnit);
 }

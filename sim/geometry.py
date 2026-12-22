@@ -60,6 +60,24 @@ APRILTAG_IDS = {("red", +1): [30, 31, 32, 33], ("red", -1): [34, 35, 36, 37],
                 ("blue", -1): [38, 39, 40, 41], ("blue", +1): [42, 43, 44, 45]}
 APRILTAG_SIZE = 3.25         # the black square of the tag (the code is 8x8 cells, plus a white margin)
 TAG_BELOW_CELL = 0.36        # tags sit just under the cell floor, facing down
+APRILTAG_X = (-6.5, -2.75, 2.75, 6.5)   # tag centers left / right of the middle of the cell (figure 9-15)
+
+
+def hive_tags(alliance, side):
+    """[(id, x from the middle of the cell)] of the 4 tags under a cell. Each cluster's bottom edge is toward the
+    middle of the field, so seen from the audience the far ones run the other way: 33 32 31 30 (figure 9-17)."""
+    return [(tid, x if side < 0 else -x) for tid, x in zip(APRILTAG_IDS[(alliance, side)], APRILTAG_X)]
+
+
+def tag_up(tid, n):
+    """Which way the top edge of a tag points (unit vector); n = the way its face looks. Under a cell (facing down):
+    away from the middle of the field. Any other tag (Test bench): up."""
+    side = next((s for (_, s), ids in APRILTAG_IDS.items() if tid in ids), 0)
+    want = (0.0, float(side), 0.0) if side and n[2] < -0.8 else (0.0, 0.0, 1.0)
+    k = sum(a * b for a, b in zip(want, n))
+    u = [a - k * b for a, b in zip(want, n)]
+    d = math.sqrt(sum(a * a for a in u))
+    return tuple(a / d for a in u) if d > 1e-6 else (0.0, 1.0, 0.0)
 
 # ---------------------------------------------------------------- FLOWERS (9.7)
 FLOWER_TOP_Z = 21.5          # top opening height

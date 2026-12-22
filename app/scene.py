@@ -226,8 +226,8 @@ class FieldView:
                 for (px, pz, sx_, sz_) in ((0, z0, w, 0.8), (0, z1, w * 0.6, 0.8), (x0, cz, 0.8, ht), (x1, cz, 0.8, ht)):
                     box(pivot, (px, yy, pz), (sx_, 0.8, sz_), col)
             # AprilTag cluster under the cell: real 36h11 codes, facing down (same spot as Hive.tag_poses)
-            for i, tid in enumerate(G.APRILTAG_IDS[(h.alliance, side)]):
-                tag_entity(pivot, tid, ((i - 1.5) * 4.4, cy, z0 - G.TAG_BELOW_CELL), (0, 0, -1), (0, 1, 0))
+            for tid, lx in G.hive_tags(h.alliance, side):
+                tag_entity(pivot, tid, (lx, cy, z0 - G.TAG_BELOW_CELL), (0, 0, -1), (0, side, 0))
         return pivot
 
     # ------------------------------------------------------------------ dynamic

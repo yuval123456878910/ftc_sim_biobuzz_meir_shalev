@@ -159,6 +159,15 @@ def defocus_spots(img, spots):
     return out
 
 
+def tag_angles(right, down, into):
+    """ftcPose yaw, pitch, roll (deg) like the FTC SDK works them out (Y-X-Z). The tag's right, down and into-the-tag
+    directions, each as (right, down, forward) seen by the camera."""
+    yaw = -math.atan2(into[0], into[2])
+    pitch = math.asin(max(-1.0, min(1.0, -into[1])))
+    roll = math.atan2(right[1], down[1])
+    return math.degrees(yaw), math.degrees(pitch), math.degrees(roll)
+
+
 def detect(img, lens, tag_size=3.25, decimation=1.0):
     """Find 36h11 tags in an RGB (or gray) picture. lens: (fx, cx, cy) in pixels (what the code's calibration
     says), or a horizontal FOV in degrees (centered lens). Returns a list of dicts with the FTC ftcPose values:
@@ -203,10 +212,10 @@ def detect(img, lens, tag_size=3.25, decimation=1.0):
         x, y, z = tx, tz, -ty                                  # FTC: x right, y forward, z up
         R, _ = cv2.Rodrigues(rvec)
         n = R[:, 2]                                            # tag's face direction, in the camera frame
-        yaw = math.degrees(math.atan2(n[0], -n[2]))            # 0 = tag faces the camera squarely
+        yaw, pitch, roll = tag_angles(R[:, 0], -R[:, 1], -n)   # 0 = tag faces the camera squarely
         out.append({"id": int(tid), "x": x, "y": y, "z": z, "range": math.sqrt(x * x + y * y + z * z),
                     "bearing": math.degrees(math.atan2(-x, y)), "elevation": math.degrees(math.atan2(z, y)),
-                    "yaw": yaw, "corners": pts.tolist(), "center": pts.mean(axis=0).tolist()})
+                    "yaw": yaw, "pitch": pitch, "roll": roll, "corners": pts.tolist(), "center": pts.mean(axis=0).tolist()})
     return out
 
 

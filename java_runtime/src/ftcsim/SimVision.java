@@ -44,8 +44,11 @@ public final class SimVision {
                     AprilTags t = (AprilTags) p;
                     t.portal = this;
                     Bridge.call("W", cameraName(), Float.toString(t.decimation), Integer.toString(width));
-                    if (t.lens != null) Bridge.call("I", cameraName(), Double.toString(t.lens[0]), Double.toString(t.lens[1]),
-                            Double.toString(t.lens[2]), Double.toString(t.lens[3]));
+                    if (t.lens != null) {        // given for the code's picture size; the simulator's is 640x480
+                        double k = 640.0 / width;
+                        Bridge.call("I", cameraName(), Double.toString(t.lens[0] * k), Double.toString(t.lens[1] * k),
+                                Double.toString(t.lens[2] * k), Double.toString((t.lens[3] - height / 2.0) * k + 240));
+                    }
                     if (t.cameraPose != null) {
                         double[] q = t.cameraPose;
                         Bridge.call("P", cameraName(), Double.toString(q[0]), Double.toString(q[1]), Double.toString(q[2]),

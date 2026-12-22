@@ -16,6 +16,12 @@ public class SimIMU implements IMU {
         double yaw = Bridge.num(Bridge.dev("imu", name, "_ypr"));
         return new Orientation(r, o, u, (float) u.fromRadians(yaw), 0f, 0f, System.nanoTime());
     }
+    public Quaternion getRobotOrientationAsQuaternion() {
+        double yaw = Bridge.num(Bridge.dev("imu", name, "_ypr"));
+        // The simulated hub lies flat. The tiny tilt is there because a real IMU never reads exactly 0:
+        // code may take x = y = z = 0 for "no measurement yet".
+        return new Quaternion((float) Math.cos(yaw / 2), 1e-5f, 0f, (float) Math.sin(yaw / 2), System.nanoTime());
+    }
     public AngularVelocity getRobotAngularVelocity(AngleUnit unit) {
         double z = Bridge.num(Bridge.dev("imu", name, "_angvel"));
         return new AngularVelocity(unit, 0f, 0f, (float) unit.fromRadians(z), System.nanoTime());

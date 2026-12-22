@@ -315,6 +315,7 @@ class RobotCamera:
                 tp, tn = (cands[0] if cands else ((0.0, 0.0, 0.0), (0.0, 0.0, 1.0)))
                 tags.append({"id": d["id"], "pos": tp, "normal": tn, "dist": d["range"], "cx": d["x"], "cy": d["y"],
                              "cz": d["z"], "bearing": d["bearing"], "elev": d["elevation"], "tag_yaw": d["yaw"],
+                             "tag_pitch": d["pitch"], "tag_roll": d["roll"],
                              "blur_px": m["blur"]})
             found = {t["id"] for t in tags}
             frame = {"t": m["t"], "ready": m["t"] + m["lag"], "tags": tags, "lost": len(seen_geo - found),

@@ -5,7 +5,9 @@ Names follow the Java SDK (camelCase) so code can be ported back and forth easil
 import math
 import time as _time
 
+from . import geometry as G
 from .robot import PWM_DEFAULT_US
+from .tag_detect import tag_angles
 
 
 class OpModeStopped(BaseException):
@@ -748,9 +750,16 @@ def camera_view(world, robot, c):
         hit = world.raycast(p, (v[0] / dist, v[1] / dist, v[2] / dist), dist - 0.5, ignore_robot=robot)
         if hit is not None:
             continue
+        # how the tag is turned, seen by the camera: its right, down and into-the-tag directions
+        t_up, t_in = G.tag_up(tid, tn), tuple(-a for a in tn)
+        t_rgt = (t_in[1] * t_up[2] - t_in[2] * t_up[1], t_in[2] * t_up[0] - t_in[0] * t_up[2],
+                 t_in[0] * t_up[1] - t_in[1] * t_up[0])
+        t_yaw, t_pitch, t_roll = tag_angles(*[
+            (sum(a * b for a, b in zip(w, rgt)), -sum(a * b for a, b in zip(w, u)), sum(a * b for a, b in zip(w, f)))
+            for w in (t_rgt, tuple(-a for a in t_up), t_in)])
         tags.append({"id": tid, "pos": tp, "normal": tn, "dist": dist, "cx": cx, "cy": cy, "cz": cz,
                      "bearing": math.degrees(math.atan2(-cx, cy)), "elev": math.degrees(math.atan2(cz, cy)),
-                     "tag_yaw": math.degrees(math.atan2(tn[0], tn[1]))})
+                     "tag_yaw": t_yaw, "tag_pitch": t_pitch, "tag_roll": t_roll})
     return {"pos": p, "f": f, "r": rgt, "u": u, "fov": fov, "vfov": vfov, "range": rng_max, "tags": tags}
 
 
@@ -943,7 +952,8 @@ class AprilTagProcessor:
         self.last_frame = fr
         out = []
         for v in fr["tags"]:
-            d = AprilTagDetection(v["id"], AprilTagPoseFtc(v["cx"], v["cy"], v["cz"], v["tag_yaw"], 0.0, 0.0,
+            d = AprilTagDetection(v["id"], AprilTagPoseFtc(v["cx"], v["cy"], v["cz"], v["tag_yaw"],
+                                                           v["tag_pitch"], v["tag_roll"],
                                                            v["dist"], v["bearing"], v["elev"]))
             d.decisionMargin = max(5.0, 50.0 - 6.0 * v.get("blur_px", 0.0))
             fx, lcx, lcy = lens(c)                       # the real lens: where the tag lands in the picture

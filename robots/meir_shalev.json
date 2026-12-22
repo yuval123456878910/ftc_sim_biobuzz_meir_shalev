@@ -16,14 +16,14 @@
     "ticks_per_rev": 537.7,
     "left_side_mirrored": true,
     "motors": {
-      "front_left": "frontLeft",
-      "front_right": "frontRight",
-      "back_left": "backLeft",
-      "back_right": "backRight"
+      "front_left": "backRight",
+      "front_right": "backLeft",
+      "back_left": "frontRight",
+      "back_right": "frontLeft"
     },
     "max_turn_rate": 360.0,
     "accel_time": 0.15,
-    "mirrored_side": "right"
+    "mirrored_side": "left"
   },
   "model": {
     "file": "models/gobilda_starterbot.ply",
@@ -48,9 +48,7 @@
       "max_rpm": 6000.0,
       "ticks_per_rev": 28.0
     },
-    "backLeft": {
-      "reversed": true
-    }
+    "backLeft": {}
   },
   "servo_settings": {
     "servoLeft": {},
@@ -151,11 +149,11 @@
       "pos": [
         -8.5,
         0.0,
-        13.0
+        4.33
       ],
       "yaw": 180.0,
       "pitch": 37.0,
-      "fov": 60.8,
+      "fov": 66.0,
       "range": 144.0,
       "model": "goBILDA global 100fps",
       "fps": 100.0,
@@ -196,7 +194,7 @@
       ],
       "yaw": 180.0,
       "pitch": 55.0,
-      "max_speed": 793.8,
+      "max_speed": 1032.0,
       "motor": "shooter",
       "feeder": "windmill",
       "hood": "",
