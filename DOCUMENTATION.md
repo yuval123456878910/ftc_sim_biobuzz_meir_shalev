@@ -102,6 +102,21 @@ Send them the `.py` file. They choose **Plugins > Add a plugin...**.
 For a plugin with more than one file, make a folder in `plugins/` with an `__init__.py` that has `setup(sim)`, and send the
 folder as a `.zip`.
 
+### Put it on GitHub
+
+Then others can add your plugin with a link, and get your newer versions too.
+
+1. Make a **public** repository on [github.com](https://github.com/new).
+2. Upload your plugin: **Add file > Upload files**. Any of these work:
+   * one or more plugin files (`shot_map.py`) at the top of the repository, or in a folder `plugins/`;
+   * a plugin folder with an `__init__.py`;
+   * the repository itself is the plugin: `__init__.py` at the top.
+3. Give people the link of the repository. They copy it and choose **Plugins > Add from GitHub...**.
+4. When you upload a new version, they choose **Plugins > Update GitHub plugins**.
+
+If your plugin needs more files (a picture, a second `.py`), use a folder with an `__init__.py`: a single `.py` file is copied
+without the files next to it.
+
 A plugin can do anything on a computer that a program can. Only use plugins from people you trust.
 
 **Everything else a plugin can do** (all window rows, mouse tools, 3D objects, all events, saving values) is in

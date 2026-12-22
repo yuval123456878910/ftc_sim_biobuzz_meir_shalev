@@ -388,6 +388,7 @@ live graph, a measuring tape, a ball dropper, and a challenge route (drive throu
 three routes and your own).
 
 * **Make a new plugin...** makes a small working plugin in `plugins/`. Change the file and press F5.
+* **Add from GitHub...** adds one from the link of a public GitHub repository, and **Update GitHub plugins** gets newer versions.
 * **Add a plugin...** adds one from someone else (`.py` or `.zip`). Only use plugins from people you trust: they can do
   anything on your computer.
 * An error in a plugin turns only that plugin off. `run.bat --no-plugins` starts without them.

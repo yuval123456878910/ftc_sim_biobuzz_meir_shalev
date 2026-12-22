@@ -260,6 +260,10 @@ Overlays are recorded into replays and replay files.
 - **`plugins/example_challenge.py`**: a timed route through rings, +2 s per bump, best times, own routes. New plugin event: `contact`.
 - **Overlays:** separate lines are no longer joined by extra lines (`_set_lines`).
 
+### 25. Plugins from GitHub
+- **`app/plugin_github.py`**: downloads a public repository from a link (repository, folder or file) and finds the plugins in it. Updates only when asked, with a question for each one.
+- New code always has to be trusted again, and can't use the name of an example plugin.
+
 ---
 
 ## Team code (FTC-Meir-Shalev), written by the team

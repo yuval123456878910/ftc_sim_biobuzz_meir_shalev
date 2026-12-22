@@ -437,9 +437,10 @@ class PluginManager:
         ids = self.data.setdefault("on", [])
         if on and p.id not in BUILT_IN and p.id not in self.data.setdefault("trusted", []):
             from . import dialogs
+            came = self.data.get("github", {}).get(p.id)
             if not dialogs.ask_yes_no("Turn on this plugin?", f"\"{p.name}\" is a program that runs on this computer. It can do "
                                       "anything you can do, also with your files. Turn it on only if you wrote it or trust the "
-                                      f"person who did.\n\nFile: {p.path}\n\nTurn it on?"):
+                                      f"person who did.\n\nFile: {p.path}" + (f"\nFrom: {came['link']}" if came else "") + "\n\nTurn it on?"):
                 return
             self.data["trusted"].append(p.id)
         if p.id in ids:
@@ -627,6 +628,10 @@ class PluginManager:
                       None,
                       I("Add a plugin...", self.add_plugin, enabled=not self.blocked,
                         tip="Add a plugin someone gave you (.py or .zip)."),
+                      I("Add from GitHub...", self.add_from_github, enabled=not self.blocked,
+                        tip="Paste the link of a GitHub repository, or of a folder or file in it."),
+                      I("Update GitHub plugins", self.update_from_github, enabled=bool(self.from_github()) and not self.blocked,
+                        tip="Look for newer versions of the plugins you added from GitHub. It asks before it changes one."),
                       I("Make a new plugin...", self.new_plugin, enabled=not self.blocked,
                         tip="Makes a small working plugin for you to change."),
                       I("Open the plugins folder", self.open_folder, tip="The plugin files. README.md there is the guide.")]
@@ -692,15 +697,16 @@ class PluginManager:
             self.app.status("A plugin is a .py or .zip file.", error=True)
             return
         dst = os.path.join(self.dir, pid + (".py" if ext == ".py" else ""))
-        same = os.path.normcase(os.path.abspath(src)) == os.path.normcase(os.path.abspath(dst))
-        there = [p for p in (os.path.join(self.dir, pid), os.path.join(self.dir, pid + ".py")) if os.path.exists(p)]
-        if there and not same:
-            if not dialogs.ask_yes_no("Replace plugin?", f"There is already a plugin {pid} in plugins/. Replace it? Your changes to "
-                                                         "it are lost."):
-                return
+        if os.path.normcase(os.path.abspath(src)) == os.path.normcase(os.path.abspath(dst)):     # it is in plugins/ already
+            self.scan()
+            p = next((p for p in self.plugins if p.id == pid), None)
+            return self.set_on(p, True) if p else None
+        if not self._may_add(pid):
+            return
         tmp = os.path.join(self.dir, ".adding")
         try:
             os.makedirs(self.dir, exist_ok=True)
+            top = src
             if ext == ".zip":
                 shutil.rmtree(tmp, ignore_errors=True)
                 with zipfile.ZipFile(src) as z:
@@ -712,25 +718,166 @@ class PluginManager:
                         self.app.status("This .zip has no plugin in it (a folder with an __init__.py file).", error=True)
                         return
                     top = os.path.join(top, subs[0])
-            if not same:
-                old = next((p for p in self.plugins if p.id == pid), None)
-                if old:
-                    self.stop(old)
-                    self.plugins.remove(old)
-                for t in there:
-                    shutil.rmtree(t) if os.path.isdir(t) else os.remove(t)
-                shutil.move(top, dst) if ext == ".zip" else shutil.copyfile(src, dst)
+            self._install(top, pid)
         except (OSError, zipfile.BadZipFile) as e:
             self.app.status(f"Could not add the plugin: {e}", error=True)
             return
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
-        if not same and pid in self.data.get("trusted", []):
-            self.data["trusted"].remove(pid)                  # other code than the one that was trusted
+        self.data.get("github", {}).pop(pid, None)
+        self.set_on(next(p for p in self.plugins if p.id == pid), True)
+
+    def _there(self, pid):
+        return [p for p in (os.path.join(self.dir, pid), os.path.join(self.dir, pid + ".py")) if os.path.exists(p)]
+
+    def _may_add(self, pid):
+        """Is this name free, or may the plugin that has it be replaced?"""
+        from . import dialogs
+        if pid.lower() in BUILT_IN:                           # those are trusted without a question: never other code
+            self.app.status(f"{pid} is the name of a plugin that comes with the simulator. Give yours another name.", error=True)
+            return False
+        return not self._there(pid) or dialogs.ask_yes_no(
+            "Replace plugin?", f"There is already a plugin {pid} in plugins/. Replace it? Your changes to it are lost.")
+
+    def _install(self, src, pid):
+        """Put a plugin (file or folder) in plugins/ in place of an older one. It stays off, and has to be trusted again."""
+        old = next((p for p in self.plugins if p.id == pid), None)
+        if old:
+            self.stop(old)
+            self.plugins.remove(old)
+        for t in self._there(pid):
+            shutil.rmtree(t) if os.path.isdir(t) else os.remove(t)
+        if os.path.isdir(src):
+            shutil.copytree(src, os.path.join(self.dir, pid), ignore=shutil.ignore_patterns("__pycache__", ".git*"))
+        else:
+            shutil.copyfile(src, os.path.join(self.dir, pid + ".py"))
+        for k in ("trusted", "on"):
+            if pid in self.data.get(k, []):
+                self.data[k].remove(pid)
+        self.save()
         self.scan()
-        p = next((p for p in self.plugins if p.id == pid), None)
-        if p:
-            self.set_on(p, True)
+
+    # ---------------------------------------------------------------- GitHub
+    def _download(self, links, done):
+        """Download the repositories of some links in the background, then run done([(link, top, path, commit or error)])."""
+        import tempfile
+        import threading
+        from . import plugin_github as gh
+        if getattr(self, "_job", None):
+            self.app.status("Still downloading from GitHub...")
+            return
+        folder, out = tempfile.mkdtemp(prefix="ftc_sim_plugin_"), []
+
+        def work():
+            for k, link in enumerate(links):
+                try:
+                    d = os.path.join(folder, str(k))
+                    os.makedirs(d)
+                    out.append((link, *gh.download(link, d)))
+                except gh.GitHubError as e:
+                    out.append((link, None, None, str(e)))
+                except Exception as e:
+                    out.append((link, None, None, f"The download failed: {e}"))
+
+        def wait():
+            if self._job.is_alive():
+                self.later(wait)                              # look again in the next frame
+                return
+            self._job = None
+            try:
+                done(out)
+            except (OSError, gh.GitHubError) as e:
+                self.app.status(f"Could not add the plugin: {e}"[:200], error=True, seconds=15)
+            finally:
+                shutil.rmtree(folder, ignore_errors=True)
+        self.app.status("Downloading from GitHub...", seconds=30)
+        self._job = threading.Thread(target=work, daemon=True)
+        self._job.start()
+        self.later(wait)
+
+    def add_from_github(self):
+        """Ask for a GitHub link and add the plugin(s) it has."""
+        from . import dialogs, plugin_github as gh
+        copied = dialogs.clipboard_text().strip()             # Ctrl+V fails in this box with some keyboard layouts (Hebrew)
+        ok = len(copied) < 300 and "\n" not in copied and re.match(r"(https?://)?(www\.|raw\.)?github(usercontent)?\.com/\S+$", copied)
+        link = dialogs.ask_string("GitHub link of the plugin (repository, folder or file)", copied if ok else "https://github.com/")
+        if not link or link.strip() in ("", "https://github.com/"):
+            return
+        try:
+            owner, repo, _ = gh.parse_link(link)
+        except gh.GitHubError as e:
+            self.app.status(str(e), error=True, seconds=15)
+            return
+
+        def done(out):
+            _, top, path, commit = out[0]
+            if top is None:
+                raise gh.GitHubError(commit)
+            found = gh.find_plugins(top, path, repo)
+            new = [f for f in found if f[0].lower() not in BUILT_IN]
+            if not new:
+                raise gh.GitHubError("the examples there come with the simulator already" if found else
+                                     f"{owner}/{repo} has no plugin there (a .py file with a setup(sim) function)")
+            if len(new) > 1:
+                k = dialogs.pick_many("Plugins", f"{owner}/{repo} has these plugins. Tick the ones to add:", [f[1] for f in new])
+                new = [new[i] for i in k or []]
+            for pid, rel in new:
+                if self._may_add(pid):
+                    src = os.path.join(top, rel)
+                    self._install(src, pid)
+                    self.data.setdefault("github", {})[pid] = {"link": link.strip(), "path": rel, "commit": commit,
+                                                               "print": gh.fingerprint(self._there(pid)[0])}
+                    self.save()
+                    self.set_on(next(p for p in self.plugins if p.id == pid), True)
+            if not new:
+                self.app.status("No plugin added")
+        self._download([link], done)
+
+    def from_github(self):
+        """{plugin id: where it came from} of the plugins that are still there."""
+        have = {p.id for p in self.plugins}
+        return {k: v for k, v in self.data.get("github", {}).items() if k in have}
+
+    def update_from_github(self):
+        """Look for newer versions of the plugins that came from GitHub, and ask before using them."""
+        from . import dialogs, plugin_github as gh
+        mine = self.from_github()
+
+        def done(out):
+            got, news, bad = {o[0]: o for o in out}, [], []
+            for pid, g in mine.items():
+                _, top, _, commit = got[g["link"]]
+                src = os.path.join(top, g["path"]) if top else ""
+                here = self._there(pid)
+                if not top or not os.path.exists(src):
+                    bad.append(f"{pid}: " + (commit if not top else "it isn't in the repository any more"))
+                    continue
+                tmp = src                                     # compare what would be installed with what was
+                if os.path.isdir(src):
+                    tmp = src + ".clean"
+                    shutil.copytree(src, tmp, ignore=shutil.ignore_patterns("__pycache__", ".git*"))
+                if gh.fingerprint(tmp) == g["print"] or not here:
+                    continue
+                edited = gh.fingerprint(here[0]) != g["print"]
+                p = next(p for p in self.plugins if p.id == pid)
+                if dialogs.ask_yes_no("Update this plugin?", f"There is a new version of \"{p.name}\" on GitHub.\n{g['link']}\n\n"
+                                      "It is new code that runs on this computer: update only if you still trust the person who "
+                                      "makes it." + ("\n\nYou changed this plugin yourself. Your changes will be lost." if edited else "")
+                                      + "\n\nUpdate it?"):
+                    was_on = pid in self.data.get("on", [])
+                    self._install(src, pid)
+                    g.update(commit=commit, print=gh.fingerprint(self._there(pid)[0]))
+                    self.data.setdefault("trusted", []).append(pid)
+                    news.append(p.name)
+                    if was_on:
+                        self.set_on(next(p for p in self.plugins if p.id == pid), True)
+                    self.save()
+            if bad:
+                self.app.status("Not updated: " + "; ".join(bad)[:170], error=True, seconds=20)
+            elif not any(p.problem for p in self.plugins if p.id in mine):
+                self.app.status("Updated: " + ", ".join(news) if news else "Your GitHub plugins have no other version to use")
+        if mine:
+            self._download(list(dict.fromkeys(g["link"] for g in mine.values())), done)
 
     def new_plugin(self):
         from . import dialogs

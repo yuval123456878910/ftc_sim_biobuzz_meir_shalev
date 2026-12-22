@@ -11,7 +11,11 @@ the result.
 **Get one from someone:** **Plugins > Add a plugin...** (a `.py` or `.zip`). A plugin is a program that can do anything on
 your computer, so only turn on plugins from people you trust. The simulator asks before the first time.
 
-**Share yours:** send the file. This folder isn't uploaded to GitHub, except for the examples and this guide.
+**Get one from GitHub:** copy the link, then **Plugins > Add from GitHub...**. It can be a repository, or a folder or a `.py` file
+in it. The repository has to be public. **Plugins > Update GitHub plugins** looks for newer versions, and asks before it changes
+anything. Nothing is updated by itself.
+
+**Share yours:** send the file, or put it on GitHub (see [DOCUMENTATION.md](../DOCUMENTATION.md#put-it-on-github)). This folder isn't uploaded to GitHub, except for the examples and this guide.
 
 New to this? [DOCUMENTATION.md](../DOCUMENTATION.md) makes one step by step.
 

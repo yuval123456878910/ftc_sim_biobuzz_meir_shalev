@@ -215,6 +215,17 @@ def _unix_clipboard(text):
     return False
 
 
+def clipboard_text():
+    """The text on the clipboard ("" if there is none)."""
+    root = _root()
+    try:
+        return str(root.clipboard_get())
+    except Exception:
+        return ""
+    finally:
+        root.destroy()
+
+
 def copy_text(text):
     """Put text on the clipboard. Returns True if it worked."""
     if os.name == "nt":
