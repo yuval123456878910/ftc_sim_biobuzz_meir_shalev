@@ -72,7 +72,7 @@ def show_info(title, message):
         root.destroy()
 
 
-def pick_many(title, message, items, checked=None, note=""):
+def pick_many(title, message, items, checked=None, note="", ok="Add"):
     """A checklist: returns the indexes of the ticked items, or None if cancelled."""
     import tkinter as tk
     root = _root()
@@ -112,7 +112,7 @@ def pick_many(title, message, items, checked=None, note=""):
         tk.Button(btns, text="Select all", command=lambda: [v.set(True) for v in vars_]).pack(side="left")
         tk.Button(btns, text="Select none", command=lambda: [v.set(False) for v in vars_]).pack(side="left", padx=6)
         tk.Button(btns, text="Cancel", width=9, command=lambda: done(False)).pack(side="right")
-        tk.Button(btns, text="Add", width=9, command=lambda: done(True)).pack(side="right", padx=6)
+        tk.Button(btns, text=ok, width=9, command=lambda: done(True)).pack(side="right", padx=6)
         win.protocol("WM_DELETE_WINDOW", lambda: done(False))
         win.grab_set()
         win.wait_window()

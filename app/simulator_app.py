@@ -446,7 +446,112 @@ class SimApp:
         else:
             # files that only build on the robot (Android-only code, ...) are a note, not an error
             self.error_text = ("Note: " + notes[0][len("Java: "):])[:900] if notes else ""
+        if notes or any(e.startswith("Java compile") for e in errors):
+            self._say_missing_libraries()
+        if not errors:
             self.status(sync_note + f"Loaded {len(self.autos)} autonomous and {len(self.teleops)} teleop OpModes from /opmodes")
+
+    # ---------------- libraries (java_libs/): Road Runner, Pedro Pathing and so on
+    def _say_missing_libraries(self):
+        """Put the libraries (and FTC SDK parts) the code needs but the simulator doesn't have in the left panel."""
+        from sim.libraries import missing_libraries
+        try:
+            libs, sdk = missing_libraries(self.opmode_dir)
+        except Exception:
+            return                              # only a hint: never in the way of loading
+        head = ""
+        if libs:
+            head += "Missing library: " + ", ".join(libs[:4]) + (" ..." if len(libs) > 4 else "") + \
+                    "\nAdd it with File > Upload library...\n"
+        if sdk:
+            head += "Not in the simulator: " + ", ".join(sdk[:5]) + (" ..." if len(sdk) > 5 else "") + "\n"
+        self.error_text = (("Note: " if self.error_text.startswith("Note:") else "") + head
+                           + self.error_text.removeprefix("Note: "))[:900] if head else self.error_text
+
+    def _add_libraries(self, paths):
+        """Copy library files into java_libs/ and load the code again. Returns what happened, as text."""
+        from sim import libraries
+        self.stop_opmode()                      # a running OpMode keeps the library files open
+        added, replaced, bad = libraries.add(paths)
+        if added:
+            self.load_opmodes()
+        out = []
+        if added:
+            out.append("Added: " + ", ".join(added) + ".")
+        if replaced:
+            out.append("Replaced: " + ", ".join(replaced) + ".")
+        out += [f"Not added: {n}: {why}." for n, why in bad]
+        left = libraries.missing_libraries(self.opmode_dir)[0] if added else []
+        if left:
+            out.append("Your code still needs: " + ", ".join(left) + ".")
+        return "\n\n".join(out) or "These libraries were already added."
+
+    def upload_library(self):
+        """Add .jar / .aar libraries. If the code misses some and they are on this PC, offers those first."""
+        from . import dialogs
+        from sim import libraries
+        if self._offer_libraries(self.opmode_dir, ask_file=False):
+            return
+        cache = libraries.gradle_cache()
+        paths = dialogs.open_files("Choose the library files (.jar or .aar)",
+                                   [("Libraries", "*.jar *.aar"), ("All files", "*.*")],
+                                   initialdir=cache if os.path.isdir(cache) else os.path.expanduser("~"))
+        if paths:
+            dialogs.show_info("Upload library", self._add_libraries(paths))
+
+    def _offer_libraries(self, folder, ask_file=True):
+        """The code in `folder` misses libraries: offer the ones Android Studio has on this PC, or to pick the files.
+        Returns True if libraries were added."""
+        from . import dialogs
+        from sim import libraries
+        try:
+            libs = libraries.missing_libraries(folder)[0]
+            if not libs:
+                return False
+            subs = [folder] + ([os.path.join(folder, n) for n in self.code_folders()] if folder == self.opmode_dir else [])
+            found = []
+            for sub in subs:
+                found += [p for p in libraries.find_on_pc(sub, linked_source(sub)) if p not in found]
+        except OSError:
+            return False
+        names = ", ".join(libs[:6]) + (" ..." if len(libs) > 6 else "")
+        if found:
+            files = "\n".join("- " + os.path.basename(p) for p in found[:12]) + ("\n..." if len(found) > 12 else "")
+            if dialogs.ask_yes_no("Add your libraries?", f"Your code needs: {names}\n\nThese files on this PC have it. "
+                                                         f"Add them to the simulator?\n\n{files}"):
+                dialogs.show_info("Libraries", self._add_libraries(found))
+                return True
+        elif ask_file and dialogs.ask_yes_no(
+                "Your code needs a library", f"Your code needs: {names}\n\nWithout it, the files that use it are skipped. It "
+                "isn't on this PC (or your build.gradle doesn't name it). Do you have its .jar or .aar file, to add it now?\n"
+                "(Later: File > Upload library...)"):
+            paths = dialogs.open_files("Choose the library files (.jar or .aar)", [("Libraries", "*.jar *.aar")],
+                                       initialdir=os.path.expanduser("~"))
+            if paths:
+                dialogs.show_info("Libraries", self._add_libraries(paths))
+                return True
+        return False
+
+    def remove_libraries(self):
+        from . import dialogs
+        from sim import libraries
+        names = [os.path.basename(p) for p in libraries.installed()]
+        if not names:
+            self.status("No libraries added yet. Add one with File > Upload library...")
+            return
+        k = dialogs.pick_many("Remove libraries", "Tick the libraries to remove from the simulator:", names,
+                              [False] * len(names), ok="Remove")
+        if not k:
+            return
+        self.stop_opmode()
+        try:
+            libraries.remove([names[i] for i in k])
+            problem = None
+        except OSError as ex:
+            problem = ex
+        self.load_opmodes()
+        if problem:
+            self.status(f"Could not remove it: {problem}", error=True)
 
     def upload_folder(self):
         """Import a whole code folder (FTC project, TeamCode, or a folder of .java files) into opmodes/<name>/.
@@ -470,8 +575,8 @@ class SimApp:
         except (OSError, ValueError) as ex:
             self.status(f"Could not upload the folder: {ex}", error=True)
             return
-        before = {c._opmode_name for c in self.autos + self.teleops}
         self.load_opmodes()
+        self._offer_libraries(dest)
         mine = {os.path.basename(p) for p in _java_names(dest)}
         new_autos = [c for c in self.autos if c._opmode_file in mine]
         new_teles = [c for c in self.teleops if c._opmode_file in mine]
@@ -976,6 +1081,9 @@ class SimApp:
             I("Upload code files...", self.upload_code, tip="Add .java or .py OpMode files to the simulator."),
             I("Upload code folder...", self.upload_folder,
               tip="Add your team's whole code folder (e.g. TeamCode). It is copied again each time you reload."),
+            I("Upload library...", self.upload_library,
+              tip="Add a library your code uses (Road Runner, Pedro Pathing...): a .jar or .aar file."),
+            I("Remove libraries...", self.remove_libraries, tip="See the libraries you added and remove some."),
             I("Reload OpModes", self.load_opmodes, key="F5",
               tip="Compile and load the OpModes again after you changed the code."),
             None,

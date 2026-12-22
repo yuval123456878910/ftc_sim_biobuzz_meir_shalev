@@ -97,8 +97,17 @@ AprilTags and webcam AprilTags. `blackboard` carries values from autonomous to T
 should survive from autonomous to TeleOp (each OpMode starts fresh here: use `blackboard`). An OpMode that needs
 something missing is skipped, and the left panel says why.
 
-**Libraries** (Road Runner, Pedro Pathing, FTCLib ...): put their `.jar` / `.aar` files in `java_libs/` and press F5. See
-`java_libs/README.txt`. The mechanism is tested with small libraries, not with these big ones.
+**Libraries** (Road Runner, Pedro Pathing, FTCLib ...): if your code uses one the simulator doesn't have, the left panel
+names it.
+
+* When you upload your code folder, the simulator looks for the library on your PC (Android Studio keeps it there, and
+  your `build.gradle` says which one) and offers to add it, with the libraries it needs itself.
+* **File > Upload library...** adds a `.jar` or `.aar` file yourself. **File > Remove libraries...** takes one out.
+* No Android Studio on this PC? Copy the files from the `java_libs/` folder of a PC where it works.
+* Parts of the FTC SDK itself (OctoQuad, HuskyLens, Modern Robotics) can't be added this way: the real ones only work on
+  a Control Hub. The same goes for libraries that talk to hardware, like navX.
+
+Tested with small libraries, not with these big ones.
 
 ## goBILDA StarterBot (Mecanum) for BIOBUZZ
 
