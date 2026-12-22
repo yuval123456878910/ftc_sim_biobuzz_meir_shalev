@@ -18,7 +18,7 @@ from ursina import color
 from sim import geometry as G
 from sim import java_consts as JC
 from sim import shot_tuner
-from .widgets import BTN, BTN_GO, BTN_ON, BTN_STOP, Cycle, Group, button, label, panel, step_mult
+from .widgets import BTN, BTN_GO, BTN_ON, BTN_STOP, UI_ASPECT, Cycle, Group, button, label, panel, step_mult
 
 PAGE = 9
 GREY = color.rgb(0.55, 0.57, 0.6)
@@ -162,7 +162,7 @@ class ConstTab:
             return
         from ursina import window
         g = self.group
-        XR = window.aspect_ratio / 2 - 0.36
+        XR = UI_ASPECT / 2 - 0.36
         panel(g, XR, 0.415, 0.35, 0.78)
         x, y = XR + 0.015, 0.405
         if self.view == "edit":

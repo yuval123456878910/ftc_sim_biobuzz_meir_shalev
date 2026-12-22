@@ -5,6 +5,8 @@ Names follow the Java SDK (camelCase) so code can be ported back and forth easil
 import math
 import time as _time
 
+from .robot import PWM_DEFAULT_US
+
 
 class OpModeStopped(BaseException):
     """Raised inside an OpMode thread that ignored a stop request for too long."""
@@ -245,7 +247,11 @@ class Servo(HardwareDevice):
         if s.direction < 0:
             p = 1.0 - p
         lo, hi = s.scale
-        s.commanded = lo + p * (hi - lo)
+        c = lo + p * (hi - lo)
+        (a, b), (da, db) = s.pwm, PWM_DEFAULT_US
+        if (a, b) != (da, db):       # pulse width in the set range, as a position in the default range
+            c = Range.clip((a + c * (b - a) - da) / (db - da), 0.0, 1.0)
+        s.commanded = c
         s.position = p
 
     def getPosition(self):
@@ -256,6 +262,9 @@ class Servo(HardwareDevice):
 
     def scaleRange(self, lo, hi):
         self._s.scale = (lo, hi)
+
+    def setPwmRange(self, lower_us, upper_us):
+        self._s.pwm = (float(lower_us), float(upper_us))
 
 
 class CRServo(HardwareDevice):
@@ -576,6 +585,13 @@ class AprilTagMetadata:
         self.tagsize = 3.25
 
 
+class Point:
+    """A picture position in pixels (OpenCV's Point: .x right, .y down)."""
+
+    def __init__(self, x, y):
+        self.x, self.y = float(x), float(y)
+
+
 class AprilTagDetection:
     def __init__(self, tid, ftc_pose):
         self.id = tid
@@ -584,6 +600,7 @@ class AprilTagDetection:
         self.robotPose = None
         self.decisionMargin = 50.0
         self.hamming = 0
+        self.center = None              # where the tag's middle is in the picture (pixels, 640x480), like the SDK
 
 
 CAM_W, CAM_H = 640, 480          # VisionPortal's usual stream size: sets how many pixels a blur covers
@@ -929,6 +946,8 @@ class AprilTagProcessor:
             d = AprilTagDetection(v["id"], AprilTagPoseFtc(v["cx"], v["cy"], v["cz"], v["tag_yaw"], 0.0, 0.0,
                                                            v["dist"], v["bearing"], v["elev"]))
             d.decisionMargin = max(5.0, 50.0 - 6.0 * v.get("blur_px", 0.0))
+            fx, lcx, lcy = lens(c)                       # the real lens: where the tag lands in the picture
+            d.center = Point(lcx + fx * v["cx"] / v["cy"], lcy - fx * v["cz"] / v["cy"])
             d.robotPose = robot_pose_from_tag(world, robot, c, fr.get("pose"), v)     # (x, y, heading rad) or None
             out.append(d)
         return out

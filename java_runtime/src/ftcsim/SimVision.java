@@ -229,7 +229,13 @@ public final class SimVision {
                         angleUnit.fromDegrees(v[3]), angleUnit.fromDegrees(v[4]), angleUnit.fromDegrees(v[5]),
                         distUnit.fromInches(v[6]), angleUnit.fromDegrees(v[7]), angleUnit.fromDegrees(v[8]));
                 AprilTagMetadata meta = library.lookupTag(id);
-                out.add(new AprilTagDetection(id, 0, 50f, new Point(320, 240), new Point[0], meta,
+                // the tag's center in the picture: sent for 640x480, scaled to the size the code asked for
+                Point center = new Point(portal.width / 2.0, portal.height / 2.0);
+                if (f.length >= 15 && !f[13].equals("nan")) {
+                    center = new Point(Double.parseDouble(f[13]) * portal.width / 640.0,
+                                       Double.parseDouble(f[14]) * portal.height / 480.0);
+                }
+                out.add(new AprilTagDetection(id, 0, 50f, center, new Point[0], meta,
                         meta == null ? null : pose, new AprilTagPoseRaw(v[0], v[2], v[1]),
                         meta == null || !cameraPoseSet ? null : robotPose, SimClock.nanos()));
             }

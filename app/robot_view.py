@@ -5,13 +5,14 @@ import traceback
 from ursina import Entity, Text, Vec3, color, destroy
 from ursina.models.procedural.cone import Cone
 from ursina.models.procedural.cylinder import Cylinder
-from ursina.shaders import lit_with_shadows_shader, unlit_shader
+from ursina.shaders import unlit_shader
+from .lit_shader import lit_shader
 
 from .model_loader import build_robot_model
 from .scene import BLUE, RED, ROBOT_CAM_MASK, V, skip_update_loop
 from sim import geometry as G
 
-LIT = lit_with_shadows_shader
+LIT = lit_shader   # not Ursina's lit_with_shadows_shader: Mesa crashes compiling it (app/lit_shader.py)
 
 MARKER_COLORS = {
     "distance": color.rgb(1.0, 0.3, 0.3), "color": color.rgb(1.0, 0.55, 0.1), "camera": color.rgb(0.2, 0.9, 1.0),

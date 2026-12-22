@@ -48,7 +48,7 @@
       "max_rpm": 6000.0,
       "ticks_per_rev": 28.0
     },
-    "backRight": {
+    "backLeft": {
       "reversed": true
     }
   },
