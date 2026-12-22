@@ -79,7 +79,12 @@ def _angles_that_hit(speed, dxy, h, k):
 
 class Recorder:
     def __init__(self):
+        self.listeners = []                   # callables(event, data): shot, shot_result, intake, foul (plugins)
         self.clear()
+
+    def _tell(self, event, data):
+        for fn in self.listeners:
+            fn(event, data)
 
     # ------------------------------------------------------------------ run lifetime
     def clear(self, info=None):
@@ -160,15 +165,18 @@ class Recorder:
         shot["_tgt"] = tgt
         shot["_prev_local"] = hive.to_local(*pos)
         shot["_t_launch"] = world.time
+        self._tell("shot", shot)
 
     def on_foul(self, world, foul):
         self.fouls.append(dict(foul))
+        self._tell("foul", dict(foul))
 
     def on_intake(self, world, robot, b, source):
         self.intakes.append({"t": _r(world.time), "robot": robot.cfg.get("name", "robot"),
                              "ball": "POLLEN" if world.kind[b] == G.POLLEN else "NECTAR",
                              "from": source, "robot_xy": [_r(robot.x, 1), _r(robot.y, 1)],
                              "stored_after": len(robot.stored)})
+        self._tell("intake", self.intakes[-1])
 
     def on_contact(self, world, robot, what, push):
         """The robot was pushed back by a wall / hive leg / flower this step."""
@@ -247,6 +255,7 @@ class Recorder:
             shot["flight_time"] = _r(t)
             shot["miss"] = self._miss(shot, tgt)
             del self.flights[b]
+            self._tell("shot_result", shot)
 
     def _miss(self, shot, tgt):
         """Describe the miss from the shooter's point of view at the closest approach."""

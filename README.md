@@ -381,6 +381,18 @@ compiles a copy (in `opmodes/.java_tuned/`) with your new values. The values are
 
   The sweep runs at the sim's normal speed, with the camera mode set in Test bench → Camera.
 
+## Plugins (your own windows, tools and more)
+
+The **Plugins** menu has add-ons you can turn on and off. Three examples come with the simulator: a driver dashboard with a
+live graph, a measuring tape, and a ball dropper.
+
+* **Make a new plugin...** makes a small working plugin in `plugins/`. Change the file and press F5.
+* **Add a plugin...** adds one from someone else (`.py` or `.zip`). Only use plugins from people you trust: they can do
+  anything on your computer.
+* An error in a plugin turns only that plugin off. `run.bat --no-plugins` starts without them.
+
+The guide with everything a plugin can do is [plugins/README.md](plugins/README.md).
+
 ## Replay
 
 Every run is recorded (about 30 pictures per simulated second, the last 20 minutes): a match, or an OpMode from
@@ -678,6 +690,7 @@ app/                 3D view and UI (Ursina): scene, robot view + model import, 
                      test_bench.py, robot_camera.py (draws the robot camera's picture),
                      const_tab.py (Constants tab + sweeps)
 sim/java_consts.py   finds the Java constants, compiles a copy with changed values
+plugins/             add-ons with their own windows and tools (guide: plugins/README.md)
 tuning/              your changed constants (java_constants.json, this PC only)
 sim/tag_detect.py    AprilTag 36h11 detection on that picture (OpenCV)
 ```

@@ -30,6 +30,7 @@ from .const_tab import ConstTab
 from . import keys as keymap
 from .keys import KeyReader
 from .keys_tab import KeysTab
+from .plugins import PluginManager
 from .robot_camera import RobotCamera
 from .test_bench import TestBench
 from .camera_ctl import OrbitCamera, ground_point
@@ -140,7 +141,7 @@ def remember_robot(root, path):
 
 
 class SimApp:
-    def __init__(self, root_dir, config_path):
+    def __init__(self, root_dir, config_path, plugins=True):
         self.root_dir = root_dir
         self.opmode_dir = os.path.join(root_dir, "opmodes")
         self.config_path = config_path
@@ -217,6 +218,7 @@ class SimApp:
                         "arrows back.", seconds=15)
         if self.robot_views[0].model_error:
             self.status(self.robot_views[0].model_error, error=True)
+        self.plugins = PluginManager(self, root_dir, load=plugins)      # add-ons in plugins/ (last: they use all the rest)
 
     # ================================================================== UI
     def build_ui(self):
@@ -236,7 +238,8 @@ class SimApp:
         self.keys_cycle = Choice(["GP1", "GP2", "Both"], self.keys_target, self.set_keys_target)
         self.menubar = MenuBar(t, X0, y, [
             ("File", self._menu_file), ("Robot", self._menu_robot), ("Mode", self._menu_mode), ("Simulation", self._menu_sim),
-            ("View", self._menu_view), ("Window", self._menu_window), ("Controls", self._menu_controls),
+            ("View", self._menu_view), ("Window", self._menu_window), ("Tools", lambda: self.plugins.menu_tools()),
+            ("Plugins", lambda: self.plugins.menu_plugins()), ("Controls", self._menu_controls),
             ("Help", self._menu_help)], width=a - 0.02)
         self.menu_status = label(t, "", a / 2 - 0.015, y - 0.006, 0.62, color.rgb(0.7, 0.75, 0.82))
         self.menu_status.origin = (0.5, 0.5)
@@ -272,7 +275,7 @@ class SimApp:
         panel(g, X0, 0.455, 0.42, 0.82)
         x, y = X0 + 0.015, 0.445
         label(g, "OPMODES", x, y, 1.0, color.rgb(1, 0.85, 0.3))
-        button(g, "Reload (F5)", x + 0.27, y + 0.004, 0.11, on_click=self.load_opmodes,
+        button(g, "Reload (F5)", x + 0.27, y + 0.004, 0.11, on_click=lambda: self.on_input("f5"),
                tooltip="Compile and load the OpModes again after you changed the code.")
         y -= 0.038
         button(g, "Upload files...", x, y, 0.19, 0.03, on_click=self.upload_code, col=BTN_ON, text_size=0.66,
@@ -768,6 +771,7 @@ class SimApp:
         self.match.sandbox_pending = {"red": 0, "blue": 0}
         self.field_view.sync_balls(force=True)
         self.new_report()
+        self.plugins.emit("reset")
         self.status("Field reset")
 
     def reset_robot(self):
@@ -1060,6 +1064,7 @@ class SimApp:
         self.robot_views[0].rebuild()
         self.robot_views[0].set_markers_visible(self.mode == "editor" or self.show_sensors)
         self.alliance_cycle.set_options(["red", "blue"], self.robot.alliance)
+        self.plugins.emit("robot", cfg)
         self.status(f"Loaded robot config {os.path.basename(path)}")
 
     # ================================================================== input
@@ -1224,7 +1229,7 @@ class SimApp:
               tip="Watch the last run again, frame by frame, or save it as a video (MP4)."),
             I("Shot tuner", self.toggle_tuner, check=self.tuner is not None,
               tip="Find the flywheel speed and angle that score from where the robot is."),
-        ]
+        ] + self.plugins.menu_windows()
 
     def _menu_controls(self):
         I = self._item
@@ -1257,6 +1262,8 @@ class SimApp:
         bits = [names.get(self.mode, self.mode)]
         if self.paused:
             bits.append("PAUSED")
+        if self.plugins.tool:
+            bits.append(f"Tool: {self.plugins.tool['name'][:18]} (Esc)")
         bits += [f"Speed {self.speed_cycle.value}", f"Camera: {self.cam_cycle.value}",
                  f"Robot: {self.robot.alliance}", f"Keyboard: {self.keys_target}"]
         return "   |   ".join(bits)
@@ -1344,6 +1351,8 @@ class SimApp:
             if key == "left mouse down" and not self.menubar.owns(mouse.hovered_entity):
                 self.menubar.close()
                 return                       # a click next to an open menu only closes it
+        if not self.menubar.is_open and self.plugins.input(key):
+            return
         if self.mode == "editor":
             self.editor.input(key)
         if key in ("scroll up", "scroll down"):
@@ -1371,6 +1380,7 @@ class SimApp:
             self.toggle_help()
         elif key == "f5":
             self.load_opmodes()
+            self.plugins.reload(only_changed=True)
         elif key == "f2":
             self.keys_cycle.next()
         elif key == "f3":
@@ -1625,6 +1635,7 @@ class SimApp:
         self.cam.update(over_ui)
         if self.rp:
             self.replay_frame()
+            self.plugins.tick(time.dt)
             self.hud_timer -= time.dt
             if self.hud_timer <= 0:
                 self.hud_timer = 0.1
@@ -1633,6 +1644,8 @@ class SimApp:
         self.update_drag()
         if self.mode != "editor" and not self.paused:
             self.read_gamepad()
+            self.plugins.emit("gamepad", self.gamepad1, self.gamepad2)
+            plugin_step = self.plugins.wants("step")
             # catch up on slow frames (down to ~4 FPS) so the simulated clock keeps real time;
             # only longer hiccups (loading a file, a dialog) are skipped
             frame_dt = min(time.dt, 0.25)
@@ -1666,8 +1679,12 @@ class SimApp:
                 if lock is not None:
                     with lock:
                         self.world.step(DT)
+                        if plugin_step:
+                            self.plugins.emit("step", DT)
                 else:
                     self.world.step(DT)
+                    if plugin_step:
+                        self.plugins.emit("step", DT)
                 self.match.step(DT)
             self._last_sim_wall = time_mod.perf_counter() - t_wall
             if steps == max_steps or out_of_time:
@@ -1699,6 +1716,7 @@ class SimApp:
         self.bench.update(time.dt)
         self.const_tab.tick()
         self.draw_overlays_live()
+        self.plugins.tick(time.dt)
         self._extra = None
         self._count_fps()
         self._drive_hint()

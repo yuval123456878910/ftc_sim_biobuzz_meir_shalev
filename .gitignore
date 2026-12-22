@@ -28,3 +28,8 @@ reports/
 Thumbs.db
 venv/
 .tools/
+
+# your own plugins stay on this PC (the examples and the guide are shared); share one: git add -f plugins/my_plugin.py
+plugins/*
+!plugins/README.md
+!plugins/example_*.py

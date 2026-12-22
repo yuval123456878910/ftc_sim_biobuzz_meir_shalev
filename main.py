@@ -2,6 +2,7 @@
 
     python main.py                       # the robot used last (first time: robots/default_robot.json)
     python main.py robots/my_robot.json  # your own robot config
+    python main.py --no-plugins          # without plugins (if one of them stops the simulator from starting)
 """
 import os
 import sys
@@ -25,6 +26,7 @@ from app.simulator_app import SimApp, last_robot  # noqa: E402
 
 # start with the robot used last; the first time with the generic one, which the example OpModes are made for
 STARTUP_ROBOT = last_robot(ROOT) or os.path.join(ROOT, "robots", "default_robot.json")
-config = sys.argv[1] if len(sys.argv) > 1 else STARTUP_ROBOT
-sim = SimApp(ROOT, os.path.abspath(config))
+args = [a for a in sys.argv[1:] if not a.startswith("--")]
+config = args[0] if args else STARTUP_ROBOT
+sim = SimApp(ROOT, os.path.abspath(config), plugins="--no-plugins" not in sys.argv)
 ursina_app.run()

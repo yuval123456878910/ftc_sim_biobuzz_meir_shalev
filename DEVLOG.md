@@ -249,6 +249,11 @@ Overlays are recorded into replays and replay files.
 - **Robot menu:** all robots in `robots/`; the last one used opens next time (`tuning/settings.json`), the first time the default robot.
 - **SDK:** 56 of FIRST's 65 sample OpModes compile (30 before). New: BNO055IMU, SparkFun OTOS, FTC Dashboard, `blackboard`, trigger edges, LEDs, Blinkin, sounds, color-blob processors (empty results), switchable cameras.
 - **Libraries:** `.jar` / `.aar` files in `java_libs/`. File > Upload library... adds them; missing ones are named, and taken from the Gradle cache with what they need (`sim/libraries.py`).
+
+### 23. Plugins
+- **`plugins/`**: Python add-ons with a `setup(sim)` function. They can add windows, mouse tools, field drawings, 3D objects, menu entries, keys, saved values and event functions (`app/plugins.py`, `app/plugin_window.py`).
+- **Menus:** Plugins (on / off, add, make a new one, errors) and Tools. F5 also reloads changed plugins.
+- **Safety:** off until turned on, a question before the first time, an error turns off only that plugin, `--no-plugins`.
 ---
 
 ## Team code (FTC-Meir-Shalev), written by the team
