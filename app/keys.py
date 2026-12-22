@@ -456,11 +456,11 @@ class Controllers:
         name = (getattr(dev, "name", "") or "").lower()
         if any(w in name for w in ("motion sensor", "touchpad", "accelerometer", "gyro")):
             return False
-        try:
-            from panda3d.core import GamepadButton
-            return dev.findButton(GamepadButton.face_a()).known or dev.findButton(GamepadButton.face_b()).known
+        try:                       # which buttons it HAS (their state can be unknown until the first press)
+            names = {str(b.handle) for b in dev.buttons}
         except Exception:
             return True
+        return not names or bool(names & {"face_a", "face_b", "face_x", "face_y", "face_1", "face_2"})
 
     @staticmethod
     def prefix(i):
