@@ -93,6 +93,8 @@ def tick_tooltips():
     ctrl = held_keys["control"] or held_keys["left control"] or held_keys["right control"]
     e = mouse.hovered_entity
     want = getattr(e, "ctrl_tip", None) if (ctrl and e is not None and e.enabled) else None
+    if want is not None and (e.is_empty() or want.is_empty()):
+        want = None               # a closed menu / rebuilt panel: the mouse still reports the deleted button for a moment
     cur = _shown_tip[0]
     if cur is want:
         return
