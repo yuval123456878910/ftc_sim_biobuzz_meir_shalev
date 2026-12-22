@@ -13,6 +13,8 @@ your computer, so only turn on plugins from people you trust. The simulator asks
 
 **Share yours:** send the file. This folder isn't uploaded to GitHub, except for the examples and this guide.
 
+New to this? [DOCUMENTATION.md](../DOCUMENTATION.md) makes one step by step.
+
 ## The smallest plugin
 
 ```python

@@ -391,7 +391,8 @@ live graph, a measuring tape, and a ball dropper.
   anything on your computer.
 * An error in a plugin turns only that plugin off. `run.bat --no-plugins` starts without them.
 
-The guide with everything a plugin can do is [plugins/README.md](plugins/README.md).
+[DOCUMENTATION.md](DOCUMENTATION.md) shows step by step how to make a plugin, and how to make a Java library for your robot
+code. Everything a plugin can do is in [plugins/README.md](plugins/README.md).
 
 ## Replay
 
