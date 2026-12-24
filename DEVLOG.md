@@ -264,6 +264,10 @@ Overlays are recorded into replays and replay files.
 - **`app/plugin_github.py`**: downloads a public repository from a link (repository, folder or file) and finds the plugins in it. Updates only when asked, with a question for each one.
 - New code always has to be trusted again, and can't use the name of an example plugin.
 
+### 26. doits, a game review with chess symbols
+- **`plugins/doits.py`**: rates every shot, pickup, bump, foul and wasted time (`!!` `!` `ok` `?!` `?` `??`), gives an accuracy in %, and lists what can be better, the most expensive problem first. Uses the shot diagnosis of `sim/report.py`.
+- The limits (what is a far shot, a hard bump, standing still) are chosen by feel; they are at the top of the file.
+
 ---
 
 ## Team code (FTC-Meir-Shalev), written by the team

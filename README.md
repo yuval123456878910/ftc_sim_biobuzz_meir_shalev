@@ -387,6 +387,9 @@ The **Plugins** menu has add-ons you can turn on and off. Four examples come wit
 live graph, a measuring tape, a ball dropper, and a challenge route (drive through numbered rings against the clock, with
 three routes and your own).
 
+**doits** reviews your game like a chess site: `!!` brilliant, `!` great, `?!` not the best, `?` mistake, `??` blunder. The symbols
+show up on the field where it happened, and the window shows your accuracy and what can be better.
+
 * **Make a new plugin...** makes a small working plugin in `plugins/`. Change the file and press F5.
 * **Add from GitHub...** adds one from the link of a public GitHub repository, and **Update GitHub plugins** gets newer versions.
 * **Add a plugin...** adds one from someone else (`.py` or `.zip`). Only use plugins from people you trust: they can do

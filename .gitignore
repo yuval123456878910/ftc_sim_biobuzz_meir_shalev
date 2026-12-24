@@ -33,3 +33,4 @@ venv/
 plugins/*
 !plugins/README.md
 !plugins/example_*.py
+!plugins/doits.py
